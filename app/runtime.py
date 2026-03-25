@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from functools import lru_cache
 
+from sqlalchemy import text
+
 from app.clients.novatask.internal_client import NovaTaskInternalClient
 from app.core.config import get_settings
 from app.db.models import Base
@@ -31,6 +33,8 @@ class ServiceRuntime:
     def initialize(self) -> None:
         self.provider_registry.validate_startup()
         if self.settings.auto_create_schema:
+            with self.engine.begin() as connection:
+                connection.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
             Base.metadata.create_all(self.engine)
 
 

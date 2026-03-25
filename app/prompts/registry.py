@@ -18,8 +18,8 @@ class PromptRegistry:
 
     def render(self, feature: str, version: str, context: dict) -> tuple[str, str, str]:
         base_path = Path(feature) / version
-        system_template = self._environment.get_template(str(base_path / "system.j2"))
-        user_template = self._environment.get_template(str(base_path / "user.j2"))
+        system_template = self._environment.get_template((base_path / "system.j2").as_posix())
+        user_template = self._environment.get_template((base_path / "user.j2").as_posix())
         return (
             system_template.render(**context).strip(),
             user_template.render(**context).strip(),

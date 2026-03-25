@@ -166,13 +166,13 @@ def reindex_project(project_id: str, request_id: str | None = None) -> None:
     }
     with runtime.session_factory() as db:
         for export_name, entity_type in exporters.items():
-            cursor: str | None = None
+            page_number = 0
             while True:
                 page = runtime.internal_client.export_index_page(
                     project_id,
                     export_name,
                     request_id,
-                    cursor=cursor,
+                    page=page_number,
                 )
                 for item in page.items:
                     entity_id = _payload_value(item, "entityId", "id")
@@ -196,7 +196,7 @@ def reindex_project(project_id: str, request_id: str | None = None) -> None:
                             extra_metadata=item.get("metadata"),
                         ),
                     )
-                cursor = page.next_cursor
-                if not cursor:
+                if not page.has_next:
                     break
+                page_number += 1
         db.commit()

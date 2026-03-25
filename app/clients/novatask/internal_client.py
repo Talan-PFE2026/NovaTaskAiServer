@@ -112,13 +112,13 @@ class NovaTaskInternalClient:
         entity_type: str,
         request_id: str | None,
         *,
-        cursor: str | None = None,
-        limit: int = 100,
+        page: int = 0,
+        size: int = 100,
     ) -> IndexPageDto:
         return IndexPageDto.model_validate(
             self._get(
                 f"/internal/ai/projects/{project_id}/index/{entity_type}",
                 request_id,
-                params={"cursor": cursor, "limit": limit},
+                params={"page": page, "size": size},
             ),
         )

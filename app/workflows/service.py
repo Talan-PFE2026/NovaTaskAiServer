@@ -27,6 +27,7 @@ from app.schemas.contracts import (
     IssueDraftDto,
     IssueSummaryDto,
     IssueSummaryRequest,
+    IntakeTriageRequest,
     ProjectDraftDto,
     SearchQueryRequest,
     SemanticSearchDto,
@@ -70,7 +71,7 @@ class WorkflowService:
             request,
             response_model=ProjectDraftDto,
             plan=FeaturePlan(
-                feature="draft_project",
+                feature="project-draft",
                 prompt_feature="draft_project",
                 prompt_version="v1",
                 model_tier="fast",
@@ -91,7 +92,7 @@ class WorkflowService:
             request,
             response_model=IssueDraftDto,
             plan=FeaturePlan(
-                feature="draft_issue",
+                feature="issue-draft",
                 prompt_feature="draft_issue",
                 prompt_version="v1",
                 model_tier="fast",
@@ -118,7 +119,7 @@ class WorkflowService:
             request,
             response_model=AssignmentSuggestionResultDto,
             plan=FeaturePlan(
-                feature="assignment",
+                feature="assignment-suggest",
                 prompt_feature="assignment",
                 prompt_version="v1",
                 model_tier="reasoning",
@@ -149,7 +150,7 @@ class WorkflowService:
             request,
             response_model=SprintSummaryDto,
             plan=FeaturePlan(
-                feature="sprint_summary",
+                feature="sprint-summary",
                 prompt_feature="sprint_summary",
                 prompt_version="v1",
                 model_tier="reasoning",
@@ -165,7 +166,7 @@ class WorkflowService:
     def execute_intake_triage(
         self,
         db: Session,
-        request: AiExecuteRequest[dict[str, Any]],
+        request: AiExecuteRequest[IntakeTriageRequest],
         submission_id: str,
     ) -> AiExecuteResponse[IntakeTriageDto]:
         submission = self.internal_client.get_intake_submission(submission_id, request.request_id)
@@ -174,7 +175,7 @@ class WorkflowService:
             request,
             response_model=IntakeTriageDto,
             plan=FeaturePlan(
-                feature="intake_triage",
+                feature="intake-triage",
                 prompt_feature="intake_triage",
                 prompt_version="v1",
                 model_tier="reasoning",
@@ -208,7 +209,7 @@ class WorkflowService:
             request,
             response_model=IssueSummaryDto,
             plan=FeaturePlan(
-                feature="issue_summary",
+                feature="issue-summary",
                 prompt_feature="issue_summary",
                 prompt_version="v1",
                 model_tier="reasoning",
@@ -243,7 +244,7 @@ class WorkflowService:
                 request,
                 response_model=SemanticSearchDto,
                 plan=FeaturePlan(
-                    feature="semantic_search",
+                    feature="semantic-search",
                     prompt_feature="search_answer",
                     prompt_version="v1",
                     model_tier="reasoning",
@@ -263,7 +264,7 @@ class WorkflowService:
             db,
             request,
             empty_result,
-            feature="semantic_search",
+            feature="semantic-search",
             entity_type="PROJECT",
             entity_id=request.project_id or request.request_id,
             warnings=["No indexed content matched the query."],

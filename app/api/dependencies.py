@@ -33,8 +33,8 @@ def verify_internal_auth(
 ) -> None:
     settings = get_runtime().settings
     if (
-        x_internal_service_name != settings.novatask_internal_service_name
-        or x_internal_service_key != settings.novatask_internal_api_key
+        x_internal_service_name != settings.trusted_caller_service_name
+        or x_internal_service_key != settings.trusted_caller_api_key
     ):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,

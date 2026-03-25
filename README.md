@@ -2,66 +2,123 @@
 
 Python AI runtime for NovaTask foundation features. This service is designed to sit behind Spring Boot and handle prompting, provider routing, retrieval, indexing, and semantic search.
 
-## Local Dev Setup
+## Recommended Local Setup
 
-1. Create and activate a virtual environment:
+This is the simplest local-dev flow:
 
-```powershell
-python -m venv .venv
-.venv\Scripts\Activate.ps1
-```
+- run Spring Boot locally on `http://localhost:8080`
+- run only AI infra in Docker: Postgres, Redis, Kafka
+- run Ollama locally on your host
+- run the Python API locally with `uvicorn`
 
-2. Install dependencies:
-
-```powershell
-pip install --upgrade pip
-pip install .
-```
-
-3. Create your local environment file:
+### 1. Create the local env file
 
 ```powershell
 Copy-Item .env.example .env
 ```
 
-4. Update `.env` with your Spring internal auth values and backend URL. At minimum, set:
+For host-local `uvicorn`, make sure `.env` includes these values:
 
-- `NOVATASK_INTERNAL_BASE_URL`
-- `NOVATASK_INTERNAL_API_KEY`
-- `NOVATASK_INTERNAL_SERVICE_NAME`
+```env
+NOVATASK_INTERNAL_BASE_URL=http://localhost:8080
+NOVATASK_INTERNAL_API_KEY=change-me
+NOVATASK_INTERNAL_SERVICE_NAME=novatask-ai-service
+NOVATASK_INBOUND_SERVICE_NAME=novatask-backend
+NOVATASK_INBOUND_API_KEY=change-me
 
-5. Start local infra for development:
+OLLAMA_BASE_URL=http://localhost:11434
+
+CHAT_MODEL_FAST=qwen2.5:3b
+CHAT_MODEL_REASONING=qwen2.5:3b
+EMBEDDING_MODEL=nomic-embed-text
+
+PROVIDER_REQUEST_TIMEOUT_SECONDS=120
+AUTO_CREATE_SCHEMA=true
+```
+
+`DATABASE_URL`, `REDIS_URL`, and `KAFKA_BOOTSTRAP_SERVERS` are optional for local host runs. If omitted, the app derives them from `AI_POSTGRES_*`, `AI_REDIS_*`, and `AI_KAFKA_*`.
+
+### 2. Stop the Docker API if it already owns port `8081`
+
+If you previously started the full AI Docker stack, stop the app containers before starting host-local `uvicorn`:
+
+```powershell
+docker compose -f docker-compose.dev.yml stop ai-api ai-worker ai-events
+```
+
+### 3. Start only the local AI infra
 
 ```powershell
 docker compose -f docker-compose.dev.yml up -d ai-db redis kafka
 ```
 
-6. Make sure Ollama is running locally, then pull the configured models:
+### 4. Make sure Ollama is running locally
+
+Pull the models once if you do not already have them:
 
 ```powershell
-ollama pull qwen2.5:7b
-ollama pull qwen2.5:14b
+ollama pull qwen2.5:3b
 ollama pull nomic-embed-text
 ```
 
-7. Make sure the Spring backend is running and reachable from the values in your `.env`.
+### 5. Create the virtualenv and install dependencies
 
-## Run
+```powershell
+uv venv
+.\.venv\Scripts\Activate.ps1
+uv pip install -e ".[dev]"
+```
 
-Start the API:
+### 6. Start the Python API
 
-```bash
+```powershell
 uvicorn app.main:app --host 0.0.0.0 --port 8081
 ```
 
-Optional background processes for indexing/event consumption:
+Optional background processes for indexing and Kafka consumption:
 
-```bash
+```powershell
 celery --app app.tasks.celery_app:celery_app worker --loglevel=INFO
 python -m app.events.runner
 ```
 
-The service can create its schema on boot when `AUTO_CREATE_SCHEMA=true`, but the long-term expectation is to use Alembic migrations on top of the included SQLAlchemy metadata. If you only want to exercise request-time API flows first, you can start with just the API process and add the worker/event consumer later.
+The service can create its schema on boot when `AUTO_CREATE_SCHEMA=true`, including the `pgvector` extension for a fresh local database.
+
+## Smoke Test
+
+Once the API is up on `8081`, test it directly first before going through Spring:
+
+```powershell
+Invoke-RestMethod -Method Post `
+  -Uri 'http://localhost:8081/v1/drafts/project' `
+  -Headers @{
+    'X-Internal-Service-Name' = 'novatask-backend'
+    'X-Internal-Service-Key'  = 'change-me'
+  } `
+  -ContentType 'application/json' `
+  -Body (@{
+    requestId = 'test-project-draft-1'
+    feature   = 'project-draft'
+    actor     = @{
+      userId      = '00000000-0000-0000-0000-000000000001'
+      email       = 'ai-owner@test.com'
+      displayName = 'AI Owner'
+      globalRole  = 'OWNER'
+    }
+    payload = @{
+      prompt = 'Create a project plan for rolling out NovaTask AI features'
+    }
+  } | ConvertTo-Json -Depth 6)
+```
+
+Expected result:
+
+- `status` should be `READY`
+- `feature` should be `project-draft`
+- `provider` should be `ollama`
+- `result` should contain a generated project draft
+
+If this direct request works, the Python service is healthy and you can move on to testing through Spring.
 
 ## Included Foundation
 
@@ -78,9 +135,9 @@ The service can create its schema on boot when `AUTO_CREATE_SCHEMA=true`, but th
 - `POST /v1/drafts/project`
 - `POST /v1/drafts/issue`
 - `POST /v1/assignment/suggest`
-- `POST /v1/sprints/{sprint_id}/summary`
-- `POST /v1/intake/{submission_id}/triage`
-- `POST /v1/issues/{issue_id}/summary`
+- `POST /v1/sprints/summary`
+- `POST /v1/intake/triage`
+- `POST /v1/issues/summary`
 - `GET /v1/search`
 
 ## Required Environment
@@ -88,23 +145,27 @@ The service can create its schema on boot when `AUTO_CREATE_SCHEMA=true`, but th
 - `NOVATASK_INTERNAL_BASE_URL`
 - `NOVATASK_INTERNAL_API_KEY`
 - `NOVATASK_INTERNAL_SERVICE_NAME`
+- `NOVATASK_INBOUND_SERVICE_NAME`
+- `NOVATASK_INBOUND_API_KEY`
 - `CHAT_PROVIDER_DEFAULT`
 - `EMBEDDING_PROVIDER`
 - `CHAT_MODEL_FAST`
 - `CHAT_MODEL_REASONING`
 - `EMBEDDING_MODEL`
 - `OLLAMA_BASE_URL`
-- `DATABASE_URL`
-- `REDIS_URL`
-- `KAFKA_BOOTSTRAP_SERVERS`
 
 Optional:
 
+- `DATABASE_URL`
+- `REDIS_URL`
+- `KAFKA_BOOTSTRAP_SERVERS`
 - `GROQ_API_KEY`
 - `GROQ_BASE_URL`
 - `KAFKA_TOPIC_DOMAIN_EVENTS`
 - `MAX_CHUNK_TOKENS`
 - `SEARCH_TOP_K`
+- `INTERNAL_REQUEST_TIMEOUT_SECONDS`
+- `PROVIDER_REQUEST_TIMEOUT_SECONDS`
 - `FEATURE_CHAT_PROVIDERS_JSON`
 - `AUTO_CREATE_SCHEMA`
 - `VALIDATE_PROVIDER_MODELS_ON_STARTUP`
@@ -131,6 +192,7 @@ Notes:
 
 - `NOVATASK_INTERNAL_BASE_URL` defaults to `http://host.docker.internal:8080`, which fits a Spring backend running on your host machine.
 - `OLLAMA_BASE_URL` defaults to `http://host.docker.internal:11434`, so Docker expects Ollama to be running locally on your host.
+- If `ai-api` is running in Docker, it already owns port `8081`. Stop `ai-api`, `ai-worker`, and `ai-events` before starting host-local `uvicorn`.
 - If your Spring backend also runs in Docker, point `NOVATASK_INTERNAL_BASE_URL` to that container/network address instead.
 - Pull the models you configured in your local Ollama before using AI routes, for example:
 

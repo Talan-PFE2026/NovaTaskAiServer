@@ -4,18 +4,18 @@ from datetime import datetime
 from decimal import Decimal
 from typing import Any, Generic, Literal, TypeVar
 
-from pydantic import Field
+from pydantic import AliasChoices, ConfigDict, Field
 
 from app.schemas.base import NovaTaskBaseModel
 
 FeatureName = Literal[
-    "draft_project",
-    "draft_issue",
-    "assignment",
-    "sprint_summary",
-    "intake_triage",
-    "issue_summary",
-    "semantic_search",
+    "project-draft",
+    "issue-draft",
+    "assignment-suggest",
+    "sprint-summary",
+    "intake-triage",
+    "issue-summary",
+    "semantic-search",
 ]
 ProviderName = Literal["ollama", "groq"]
 
@@ -76,10 +76,16 @@ class AssignmentSuggestionRequest(NovaTaskBaseModel):
 
 
 class SprintSummaryRequest(NovaTaskBaseModel):
+    sprint_id: str | None = None
     audience: Literal["TEAM", "MANAGER"]
 
 
+class IntakeTriageRequest(NovaTaskBaseModel):
+    submission_id: str | None = None
+
+
 class IssueSummaryRequest(NovaTaskBaseModel):
+    issue_id: str | None = None
     include_attachments: bool = False
 
 
@@ -208,14 +214,23 @@ class LabelDto(NovaTaskBaseModel):
 
 
 class EpicLiteDto(NovaTaskBaseModel):
+    model_config = ConfigDict(extra="ignore")
+
     id: str
     title: str
+    description: str | None = None
+    status: str | None = None
 
 
 class SprintLiteDto(NovaTaskBaseModel):
+    model_config = ConfigDict(extra="ignore")
+
     id: str
     name: str
     goal: str | None = None
+    status: str | None = None
+    start_date: str | None = None
+    end_date: str | None = None
 
 
 class AiProjectSnapshotDto(NovaTaskBaseModel):
@@ -243,30 +258,60 @@ class AiProjectMembersDto(NovaTaskBaseModel):
 
 
 class AiCommentDto(NovaTaskBaseModel):
+    model_config = ConfigDict(extra="ignore")
+
     comment_id: str
-    body: str
+    body: str = Field(validation_alias=AliasChoices("body", "content"))
     author_id: str | None = None
-    author_name: str | None = None
+    author_name: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices("authorName", "authorDisplayName"),
+    )
     created_at: datetime | None = None
+    updated_at: datetime | None = None
+    edited: bool | None = None
 
 
 class AiAttachmentMetaDto(NovaTaskBaseModel):
+    model_config = ConfigDict(extra="ignore")
+
     attachment_id: str
     filename: str
     mime_type: str | None = None
+    file_size: int | None = None
+    uploader_id: str | None = None
+    uploader_display_name: str | None = None
+    created_at: datetime | None = None
 
 
 class AiWorklogDto(NovaTaskBaseModel):
+    model_config = ConfigDict(extra="ignore")
+
     worklog_id: str
-    author_id: str | None = None
+    author_id: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices("authorId", "userId"),
+    )
+    author_name: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices("authorName", "userDisplayName"),
+    )
     minutes: int = 0
     note: str | None = None
+    source: str | None = None
+    started_at: datetime | None = None
+    ended_at: datetime | None = None
+    created_at: datetime | None = None
 
 
 class AiIssueLinkDto(NovaTaskBaseModel):
-    type: str
+    model_config = ConfigDict(extra="ignore")
+
+    type: str = Field(validation_alias=AliasChoices("type", "linkType"))
     target_issue_id: str
     target_issue_title: str | None = None
+    link_id: str | None = None
+    source_issue_id: str | None = None
 
 
 class AiIssueContextDto(NovaTaskBaseModel):
@@ -288,17 +333,34 @@ class AiIssueContextDto(NovaTaskBaseModel):
 
 
 class AiSprintIssueDto(NovaTaskBaseModel):
+    model_config = ConfigDict(extra="ignore")
+
     issue_id: str
     title: str
     status: str
     priority: str
+    assignee_id: str | None = None
     assignee_name: str | None = None
+    story_points: int | None = None
+    original_estimate_minutes: int | None = None
+    total_logged_minutes: int | None = None
 
 
 class AiAuditLiteDto(NovaTaskBaseModel):
-    event_type: str
-    message: str
+    model_config = ConfigDict(extra="ignore")
+
+    audit_id: str | None = None
+    action: str | None = None
+    entity_type: str | None = None
+    entity_id: str | None = None
+    field: str | None = None
+    old_value: str | None = None
+    new_value: str | None = None
+    actor_id: str | None = None
+    event_type: str | None = None
+    message: str | None = None
     occurred_at: datetime | None = None
+    timestamp: datetime | None = None
 
 
 class AiSprintContextDto(NovaTaskBaseModel):
@@ -314,13 +376,22 @@ class AiSprintContextDto(NovaTaskBaseModel):
 
 
 class AiIntakeAnswerDto(NovaTaskBaseModel):
-    question: str
-    answer: str
+    model_config = ConfigDict(extra="ignore")
+
+    question: str = Field(validation_alias=AliasChoices("question", "fieldLabel", "fieldKey"))
+    answer: str = Field(validation_alias=AliasChoices("answer", "value"))
 
 
 class AiIntakeRuleDto(NovaTaskBaseModel):
-    name: str
-    description: str | None = None
+    model_config = ConfigDict(extra="ignore")
+
+    name: str = Field(validation_alias=AliasChoices("name", "fieldKey"))
+    description: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices("description", "matchValue"),
+    )
+    assignee_id: str | None = None
+    assignee_display_name: str | None = None
 
 
 class AiIntakeSubmissionContextDto(NovaTaskBaseModel):
@@ -336,6 +407,8 @@ class AiIntakeSubmissionContextDto(NovaTaskBaseModel):
 
 
 class AiAttachmentDownloadDto(NovaTaskBaseModel):
+    model_config = ConfigDict(extra="ignore")
+
     attachment_id: str
     project_id: str
     issue_id: str
@@ -346,7 +419,14 @@ class AiAttachmentDownloadDto(NovaTaskBaseModel):
 
 
 class IndexPageDto(NovaTaskBaseModel):
+    model_config = ConfigDict(extra="ignore")
+
     items: list[dict[str, Any]] = Field(default_factory=list)
+    page: int = 0
+    size: int = 0
+    total_elements: int = 0
+    total_pages: int = 0
+    has_next: bool = False
     next_cursor: str | None = None
 
 
