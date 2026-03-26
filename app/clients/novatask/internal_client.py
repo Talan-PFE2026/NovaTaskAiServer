@@ -6,6 +6,7 @@ import httpx
 from tenacity import retry, retry_if_exception, stop_after_attempt, wait_exponential
 
 from app.core.config import Settings
+from app.core.exceptions import ServiceError, internal_service_request_error
 from app.schemas.contracts import (
     AiAttachmentDownloadDto,
     AiIntakeSubmissionContextDto,
@@ -18,7 +19,11 @@ from app.schemas.contracts import (
 
 
 def _retry_http_error(exc: BaseException) -> bool:
-    return isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code >= 500
+    return (
+        isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code >= 500
+    ) or (
+        isinstance(exc, ServiceError) and exc.retryable
+    )
 
 
 class NovaTaskInternalClient:
@@ -42,17 +47,26 @@ class NovaTaskInternalClient:
         *,
         params: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
-        response = self._client.get(
-            path,
-            params=params,
-            headers={
-                "X-Internal-Service-Name": self.settings.novatask_internal_service_name,
-                "X-Internal-Service-Key": self.settings.novatask_internal_api_key,
-                **({"X-Request-Id": request_id} if request_id else {}),
-            },
-        )
-        response.raise_for_status()
-        return response.json()
+        try:
+            response = self._client.get(
+                path,
+                params=params,
+                headers={
+                    "X-Internal-Service-Name": self.settings.novatask_internal_service_name,
+                    "X-Internal-Service-Key": self.settings.novatask_internal_api_key,
+                    **({"X-Request-Id": request_id} if request_id else {}),
+                },
+            )
+            response.raise_for_status()
+            return response.json()
+        except Exception as exc:
+            raise internal_service_request_error(
+                exc,
+                service_name="NovaTask backend",
+                base_url=str(self._client.base_url),
+                timeout_seconds=self.settings.internal_request_timeout_seconds,
+                operation=f"calling {path}",
+            ) from exc
 
     def get_project_snapshot(self, project_id: str, request_id: str | None) -> AiProjectSnapshotDto:
         return AiProjectSnapshotDto.model_validate(

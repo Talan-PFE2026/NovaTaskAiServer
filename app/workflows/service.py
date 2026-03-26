@@ -3,6 +3,9 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from decimal import Decimal
+import logging
+import re
+from time import perf_counter
 from typing import Any, Callable, TypeVar
 from uuid import uuid4
 
@@ -37,6 +40,7 @@ from app.schemas.contracts import (
 )
 
 SchemaT = TypeVar("SchemaT", bound=BaseModel)
+logger = logging.getLogger(__name__)
 
 
 @dataclass(slots=True)
@@ -287,6 +291,16 @@ class WorkflowService:
         result_transform: Callable[[SchemaT], SchemaT] | None = None,
     ) -> AiExecuteResponse[SchemaT]:
         resolved = self.provider_registry.resolve_chat_model(plan.feature, plan.model_tier)
+        started_at = perf_counter()
+        logger.info(
+            "AI workflow started feature=%s request_id=%s project_id=%s actor_id=%s provider=%s model=%s",
+            plan.feature,
+            request.request_id,
+            request.project_id,
+            request.actor.user_id,
+            resolved.provider_name,
+            resolved.model_name,
+        )
         run = AIRun(
             feature=plan.feature,
             project_id=request.project_id,
@@ -302,11 +316,7 @@ class WorkflowService:
             system_prompt, user_prompt, prompt_version = self.prompt_registry.render(
                 plan.prompt_feature,
                 plan.prompt_version,
-                {
-                    "request": request.as_dict(),
-                    "payload": request.payload.as_dict() if hasattr(request.payload, "as_dict") else request.payload,
-                    **prompt_context,
-                },
+                self._build_prompt_render_context(request, prompt_context),
             )
             generated = resolved.model.generate_structured(
                 [
@@ -338,6 +348,16 @@ class WorkflowService:
             run.completed_at = datetime.now(UTC)
             run.prompt_version = prompt_version
             db.flush()
+            duration_ms = round((perf_counter() - started_at) * 1000, 2)
+            logger.info(
+                "AI workflow completed feature=%s request_id=%s suggestion_id=%s provider=%s model=%s duration_ms=%s",
+                plan.feature,
+                request.request_id,
+                suggestion_id,
+                resolved.provider_name,
+                resolved.model_name,
+                duration_ms,
+            )
             return AiExecuteResponse[SchemaT](
                 suggestion_id=suggestion_id,
                 feature=plan.feature,
@@ -353,7 +373,44 @@ class WorkflowService:
             run.completed_at = datetime.now(UTC)
             run.error_message = str(exc)
             db.flush()
+            duration_ms = round((perf_counter() - started_at) * 1000, 2)
+            logger.exception(
+                "AI workflow failed feature=%s request_id=%s project_id=%s provider=%s model=%s duration_ms=%s",
+                plan.feature,
+                request.request_id,
+                request.project_id,
+                resolved.provider_name,
+                resolved.model_name,
+                duration_ms,
+            )
             raise
+
+    def _build_prompt_render_context(
+        self,
+        request: AiExecuteRequest[Any],
+        prompt_context: dict[str, Any],
+    ) -> dict[str, Any]:
+        return {
+            "request": self._prompt_value(request),
+            "payload": self._prompt_value(request.payload),
+            **{key: self._prompt_value(value) for key, value in prompt_context.items()},
+        }
+
+    def _prompt_value(self, value: Any) -> Any:
+        if isinstance(value, BaseModel):
+            return value.model_dump(exclude_none=True)
+        if isinstance(value, list):
+            return [self._prompt_value(item) for item in value]
+        if isinstance(value, tuple):
+            return tuple(self._prompt_value(item) for item in value)
+        if isinstance(value, dict):
+            return {self._to_snake_case(key): self._prompt_value(item) for key, item in value.items()}
+        return value
+
+    def _to_snake_case(self, value: str) -> str:
+        normalized = re.sub(r"(.)([A-Z][a-z]+)", r"\1_\2", value)
+        normalized = re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", normalized)
+        return normalized.lower()
 
     def _persist_without_generation(
         self,
@@ -366,6 +423,13 @@ class WorkflowService:
         entity_id: str,
         warnings: list[str],
     ) -> AiExecuteResponse[SchemaT]:
+        logger.info(
+            "AI workflow completed without generation feature=%s request_id=%s entity_id=%s warnings=%s",
+            feature,
+            request.request_id,
+            entity_id,
+            warnings,
+        )
         run = AIRun(
             feature=feature,
             project_id=request.project_id,

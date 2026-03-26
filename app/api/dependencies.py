@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Generator
+import logging
 from uuid import uuid4
 
 from fastapi import Header, HTTPException, Query, status
@@ -8,6 +9,8 @@ from sqlalchemy.orm import Session
 
 from app.runtime import ServiceRuntime, get_runtime
 from app.schemas.contracts import AiActorDto
+
+logger = logging.getLogger(__name__)
 
 
 def get_service_runtime() -> ServiceRuntime:
@@ -21,6 +24,7 @@ def get_db_session() -> Generator[Session, None, None]:
         yield session
         session.commit()
     except Exception:
+        logger.exception("Database session failed; rolling back transaction")
         session.rollback()
         raise
     finally:
@@ -36,6 +40,11 @@ def verify_internal_auth(
         x_internal_service_name != settings.trusted_caller_service_name
         or x_internal_service_key != settings.trusted_caller_api_key
     ):
+        logger.warning(
+            "Rejected internal request service_name=%s expected_service_name=%s",
+            x_internal_service_name,
+            settings.trusted_caller_service_name,
+        )
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid internal service credentials.",

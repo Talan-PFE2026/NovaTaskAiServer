@@ -58,50 +58,6 @@ services:
     networks:
       - novatask-ai-dev
 
-  ai-api:
-    build:
-      context: .
-      dockerfile: Dockerfile
-    restart: unless-stopped
-    command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8081", "--reload"]
-    depends_on:
-      ai-db:
-        condition: service_healthy
-      redis:
-        condition: service_healthy
-      kafka:
-        condition: service_healthy
-    environment:
-      PYTHONPATH: /app
-      NOVATASK_INTERNAL_BASE_URL: ${NOVATASK_INTERNAL_BASE_URL:-http://host.docker.internal:8080}
-      NOVATASK_INTERNAL_API_KEY: ${NOVATASK_INTERNAL_API_KEY:-change-me}
-      NOVATASK_INTERNAL_SERVICE_NAME: ${NOVATASK_INTERNAL_SERVICE_NAME:-novatask-ai-service}
-      CHAT_PROVIDER_DEFAULT: ${CHAT_PROVIDER_DEFAULT:-ollama}
-      EMBEDDING_PROVIDER: ${EMBEDDING_PROVIDER:-ollama}
-      CHAT_MODEL_FAST: ${CHAT_MODEL_FAST:-qwen2.5:7b}
-      CHAT_MODEL_REASONING: ${CHAT_MODEL_REASONING:-qwen2.5:14b}
-      EMBEDDING_MODEL: ${EMBEDDING_MODEL:-nomic-embed-text}
-      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://host.docker.internal:11434}
-      GROQ_API_KEY: ${GROQ_API_KEY:-}
-      GROQ_BASE_URL: ${GROQ_BASE_URL:-https://api.groq.com/openai/v1}
-      DATABASE_URL: postgresql+psycopg://${AI_POSTGRES_USER:-novatask}:${AI_POSTGRES_PASSWORD:-novatask}@ai-db:5432/${AI_POSTGRES_DB:-novatask_ai}
-      REDIS_URL: redis://redis:6379/0
-      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
-      KAFKA_TOPIC_DOMAIN_EVENTS: ${KAFKA_TOPIC_DOMAIN_EVENTS:-novatask.domain-events.v1}
-      MAX_CHUNK_TOKENS: ${MAX_CHUNK_TOKENS:-512}
-      SEARCH_TOP_K: ${SEARCH_TOP_K:-8}
-      AUTO_CREATE_SCHEMA: ${AUTO_CREATE_SCHEMA:-true}
-      VALIDATE_PROVIDER_MODELS_ON_STARTUP: ${VALIDATE_PROVIDER_MODELS_ON_STARTUP:-false}
-      FEATURE_CHAT_PROVIDERS_JSON: ${FEATURE_CHAT_PROVIDERS_JSON:-}
-    ports:
-      - "${AI_API_PORT:-8081}:8081"
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
-    volumes:
-      - .:/app
-    networks:
-      - novatask-ai-dev
-
   ai-worker:
     build:
       context: .

@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 
 from app.clients.novatask.internal_client import NovaTaskInternalClient
 from app.core.config import Settings
+from app.core.exceptions import internal_service_request_error
 from app.db.models import Document, DocumentChunk
 from app.llm.base import EmbeddingOptions, EmbeddingModel
 from app.schemas.contracts import SemanticSearchResultDto
@@ -221,8 +222,17 @@ class RetrievalService:
         attachment_id: str,
     ) -> tuple[str, dict]:
         attachment = internal_client.get_attachment_download_url(attachment_id, request_id)
-        response = httpx.get(attachment.download_url, timeout=self.settings.internal_request_timeout_seconds)
-        response.raise_for_status()
+        try:
+            response = httpx.get(attachment.download_url, timeout=self.settings.internal_request_timeout_seconds)
+            response.raise_for_status()
+        except Exception as exc:
+            raise internal_service_request_error(
+                exc,
+                service_name="attachment storage",
+                base_url=attachment.download_url,
+                timeout_seconds=self.settings.internal_request_timeout_seconds,
+                operation=f"downloading attachment '{attachment_id}'",
+            ) from exc
         extractor = AttachmentTextExtractor()
         text = extractor.extract(response.content, attachment.mime_type, attachment.filename)
         return text, attachment.as_dict()

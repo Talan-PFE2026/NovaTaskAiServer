@@ -4,8 +4,8 @@ Project context:
 User prompt:
 {{ payload.prompt }}
 
-Preferred epic: {{ payload.epic_id }}
-Preferred sprint: {{ payload.sprint_id }}
-Parent issue: {{ payload.parent_issue_id }}
+Preferred epic: {{ payload.get('epic_id') or payload.get('epicId') or 'None specified' }}
+Preferred sprint: {{ payload.get('sprint_id') or payload.get('sprintId') or 'None specified' }}
+Parent issue: {{ payload.get('parent_issue_id') or payload.get('parentIssueId') or 'None specified' }}
 
 Generate a precise issue draft with realistic labels, acceptance criteria, and subtasks.
