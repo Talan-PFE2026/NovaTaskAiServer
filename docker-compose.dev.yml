@@ -84,6 +84,11 @@ services:
       OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://host.docker.internal:11434}
       GROQ_API_KEY: ${GROQ_API_KEY:-}
       GROQ_BASE_URL: ${GROQ_BASE_URL:-https://api.groq.com/openai/v1}
+      NVIDIA_API_KEY: ${NVIDIA_API_KEY:-}
+      NVIDIA_BASE_URL: ${NVIDIA_BASE_URL:-https://integrate.api.nvidia.com/v1}
+      NVIDIA_CHAT_TOP_P: ${NVIDIA_CHAT_TOP_P:-0.95}
+      NVIDIA_CHAT_THINKING: ${NVIDIA_CHAT_THINKING:-false}
+      NVIDIA_CHAT_MAX_TOKENS: ${NVIDIA_CHAT_MAX_TOKENS:-2048}
       DATABASE_URL: postgresql+psycopg://${AI_POSTGRES_USER:-novatask}:${AI_POSTGRES_PASSWORD:-novatask}@ai-db:5432/${AI_POSTGRES_DB:-novatask_ai}
       REDIS_URL: redis://redis:6379/0
       KAFKA_BOOTSTRAP_SERVERS: kafka:9092
@@ -126,6 +131,11 @@ services:
       OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://host.docker.internal:11434}
       GROQ_API_KEY: ${GROQ_API_KEY:-}
       GROQ_BASE_URL: ${GROQ_BASE_URL:-https://api.groq.com/openai/v1}
+      NVIDIA_API_KEY: ${NVIDIA_API_KEY:-}
+      NVIDIA_BASE_URL: ${NVIDIA_BASE_URL:-https://integrate.api.nvidia.com/v1}
+      NVIDIA_CHAT_TOP_P: ${NVIDIA_CHAT_TOP_P:-0.95}
+      NVIDIA_CHAT_THINKING: ${NVIDIA_CHAT_THINKING:-false}
+      NVIDIA_CHAT_MAX_TOKENS: ${NVIDIA_CHAT_MAX_TOKENS:-2048}
       DATABASE_URL: postgresql+psycopg://${AI_POSTGRES_USER:-novatask}:${AI_POSTGRES_PASSWORD:-novatask}@ai-db:5432/${AI_POSTGRES_DB:-novatask_ai}
       REDIS_URL: redis://redis:6379/0
       KAFKA_BOOTSTRAP_SERVERS: kafka:9092

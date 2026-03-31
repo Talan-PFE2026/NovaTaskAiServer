@@ -3,10 +3,11 @@ from __future__ import annotations
 import json
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
-from typing import Literal, Sequence, TypeVar
+from typing import Any, Literal, Sequence, TypeVar
 
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 
+from app.core.exceptions import ServiceError
 from app.schemas.contracts import ProviderName
 
 MessageRole = Literal["system", "user", "assistant"]
@@ -59,21 +60,27 @@ class ChatModel(ABC):
         schema: type[SchemaT],
         options: ChatGenerationOptions,
     ) -> SchemaT:
-        schema_json = json.dumps(schema.model_json_schema(), indent=2)
+        schema_json = json.dumps(
+            schema.model_json_schema(),
+            separators=(",", ":"),
+            ensure_ascii=False,
+        )
         augmented_messages = list(messages)
         augmented_messages.append(
             PromptMessage(
                 role="user",
                 content=(
                     "Return only JSON that matches this schema exactly:\n"
-                    f"{schema_json}"
+                    f"{schema_json}\n\n"
+                    "Do not include JSON Schema metadata in the output "
+                    "(for example: $ref, $defs, definitions, $schema)."
                 ),
             ),
         )
         raw = self.generate_text(augmented_messages, options)
         try:
-            return schema.model_validate_json(_extract_json(raw))
-        except Exception:
+            return _validate_structured_json(schema, raw)
+        except (json.JSONDecodeError, ValidationError, ValueError, TypeError):
             repair_messages = list(messages)
             repair_messages.append(
                 PromptMessage(
@@ -86,7 +93,20 @@ class ChatModel(ABC):
                 ),
             )
             repaired = self.generate_text(repair_messages, options)
-            return schema.model_validate_json(_extract_json(repaired))
+            try:
+                return _validate_structured_json(schema, repaired)
+            except (json.JSONDecodeError, ValidationError, ValueError, TypeError) as exc:
+                raise ServiceError(
+                    status_code=502,
+                    error="provider_schema_mismatch",
+                    detail=(
+                        f"{self.provider.capitalize()} response could not be validated against schema "
+                        f"'{schema.__name__}' after repair: {exc}"
+                    ),
+                    retryable=True,
+                    service=self.provider,
+                    extra={"schema": schema.__name__},
+                ) from exc
 
 
 class EmbeddingModel(ABC):
@@ -115,3 +135,30 @@ def _extract_json(raw: str) -> str:
     if end > start:
         return text[start : end + 1]
     return text
+
+
+def _validate_structured_json(schema: type[SchemaT], raw: str) -> SchemaT:
+    extracted = _extract_json(raw)
+    parsed = json.loads(extracted)
+    sanitized = _sanitize_schema_artifacts(parsed)
+    return schema.model_validate(sanitized)
+
+
+def _sanitize_schema_artifacts(value: Any) -> Any:
+    if isinstance(value, dict):
+        cleaned: dict[str, Any] = {}
+        for key, item in value.items():
+            if key.startswith("$") or key in {"$defs", "definitions"}:
+                continue
+            cleaned[key] = _sanitize_schema_artifacts(item)
+        return cleaned
+    if isinstance(value, list):
+        cleaned_items = []
+        for item in value:
+            cleaned = _sanitize_schema_artifacts(item)
+            # Drop schema placeholders like {"$ref": "..."} that become empty objects.
+            if isinstance(cleaned, dict) and not cleaned:
+                continue
+            cleaned_items.append(cleaned)
+        return cleaned_items
+    return value

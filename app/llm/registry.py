@@ -6,7 +6,7 @@ import httpx
 
 from app.core.config import Settings
 from app.llm.base import ChatModel, EmbeddingModel
-from app.llm.providers import GroqChatModel, OllamaChatModel, OllamaEmbeddingModel
+from app.llm.providers import GroqChatModel, NVIDIAChatModel, OllamaChatModel, OllamaEmbeddingModel
 
 
 @dataclass(slots=True)
@@ -24,6 +24,8 @@ class ProviderRegistry:
         }
         if settings.groq_api_key:
             self._chat_models["groq"] = GroqChatModel(settings)
+        if settings.nvidia_api_key:
+            self._chat_models["nvidia"] = NVIDIAChatModel(settings)
         self._embedding_models: dict[str, EmbeddingModel] = {
             "ollama": OllamaEmbeddingModel(settings),
         }

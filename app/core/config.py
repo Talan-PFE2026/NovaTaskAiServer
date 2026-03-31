@@ -13,6 +13,9 @@ def _default_prompt_root() -> str:
     return str(Path(__file__).resolve().parents[1] / "prompts")
 
 
+ChatProviderName = Literal["ollama", "groq", "nvidia"]
+
+
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
         env_file=".env",
@@ -31,7 +34,7 @@ class Settings(BaseSettings):
     novatask_internal_api_key: str = Field(alias="NOVATASK_INTERNAL_API_KEY")
     novatask_internal_service_name: str = Field(alias="NOVATASK_INTERNAL_SERVICE_NAME")
 
-    chat_provider_default: Literal["ollama", "groq"] = Field(
+    chat_provider_default: ChatProviderName = Field(
         default="ollama",
         alias="CHAT_PROVIDER_DEFAULT",
     )
@@ -49,6 +52,14 @@ class Settings(BaseSettings):
         default="https://api.groq.com/openai/v1",
         alias="GROQ_BASE_URL",
     )
+    nvidia_api_key: str | None = Field(default=None, alias="NVIDIA_API_KEY")
+    nvidia_base_url: str = Field(
+        default="https://integrate.api.nvidia.com/v1",
+        alias="NVIDIA_BASE_URL",
+    )
+    nvidia_chat_top_p: float = Field(default=0.95, alias="NVIDIA_CHAT_TOP_P")
+    nvidia_chat_thinking: bool = Field(default=True, alias="NVIDIA_CHAT_THINKING")
+    nvidia_chat_max_tokens: int = Field(default=2048, alias="NVIDIA_CHAT_MAX_TOKENS")
 
     ai_postgres_host: str = Field(default="localhost", alias="AI_POSTGRES_HOST")
     ai_postgres_db: str = Field(default="novatask_ai", alias="AI_POSTGRES_DB")
@@ -109,7 +120,7 @@ class Settings(BaseSettings):
 
     @computed_field
     @property
-    def feature_chat_providers(self) -> dict[str, Literal["ollama", "groq"]]:
+    def feature_chat_providers(self) -> dict[str, ChatProviderName]:
         if not self.feature_chat_providers_json:
             return {}
         raw = json.loads(self.feature_chat_providers_json)

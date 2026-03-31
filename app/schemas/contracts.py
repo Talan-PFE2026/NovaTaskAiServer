@@ -4,12 +4,13 @@ from datetime import datetime
 from decimal import Decimal
 from typing import Any, Generic, Literal, TypeVar
 
-from pydantic import AliasChoices, ConfigDict, Field
+from pydantic import AliasChoices, ConfigDict, Field, model_validator
 
 from app.schemas.base import NovaTaskBaseModel
 
 FeatureName = Literal[
     "project-draft",
+    "project-copilot",
     "issue-draft",
     "assignment-suggest",
     "sprint-summary",
@@ -17,7 +18,7 @@ FeatureName = Literal[
     "issue-summary",
     "semantic-search",
 ]
-ProviderName = Literal["ollama", "groq"]
+ProviderName = Literal["ollama", "groq", "nvidia"]
 
 
 class AiActorDto(NovaTaskBaseModel):
@@ -62,6 +63,26 @@ class AiApplyMetadataDto(NovaTaskBaseModel):
 
 class DraftProjectRequest(NovaTaskBaseModel):
     prompt: str
+
+
+class ProjectCopilotConversationTurnDto(NovaTaskBaseModel):
+    role: Literal["USER", "ASSISTANT"]
+    content: str
+
+
+class ProjectCopilotAttachmentDto(NovaTaskBaseModel):
+    name: str
+    mime_type: str | None = None
+    file_size: int | None = None
+    extracted_text: str | None = None
+    extraction_status: Literal["TEXT_EXTRACTED", "METADATA_ONLY"] = "METADATA_ONLY"
+
+
+class ProjectCopilotChatRequest(NovaTaskBaseModel):
+    mode: Literal["ASK", "AGENT"]
+    message: str
+    conversation: list[ProjectCopilotConversationTurnDto] = Field(default_factory=list)
+    attachments: list[ProjectCopilotAttachmentDto] = Field(default_factory=list)
 
 
 class DraftIssueRequest(NovaTaskBaseModel):
@@ -126,6 +147,92 @@ class ProjectDraftDto(NovaTaskBaseModel):
     suggested_epics: list[ProjectEpicDraftDto] = Field(default_factory=list)
     suggested_sprint: ProjectSprintDraftDto | None = None
     suggested_templates: list[TaskTemplateDraftDto] = Field(default_factory=list)
+
+
+class ProjectCopilotReferencedFileDto(NovaTaskBaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    name: str
+    mime_type: str | None = None
+    extraction_status: Literal["TEXT_EXTRACTED", "METADATA_ONLY"] = "METADATA_ONLY"
+
+
+class ProjectCopilotProjectUpdateDto(NovaTaskBaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    name: str | None = None
+    description: str | None = None
+    reasoning: str | None = None
+
+
+class ProjectCopilotEpicCreateDto(NovaTaskBaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    title: str
+    description: str | None = None
+    reasoning: str | None = None
+    issues: list["ProjectCopilotIssueCreateDto"] = Field(default_factory=list)
+
+
+class ProjectCopilotIssueCreateDto(NovaTaskBaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    title: str
+    description: str | None = None
+    type: str = "TASK"
+    priority: str = "MEDIUM"
+    story_points: int | None = None
+    reasoning: str | None = None
+
+
+class ProjectCopilotSprintCreateDto(NovaTaskBaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    name: str
+    goal: str | None = None
+    start_date: str | None = None
+    end_date: str | None = None
+    reasoning: str | None = None
+
+
+class ProjectCopilotProposalDto(NovaTaskBaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    id: str
+    type: Literal["UPDATE_PROJECT", "CREATE_EPIC", "CREATE_SPRINT"]
+    title: str
+    summary: str
+    project_update: ProjectCopilotProjectUpdateDto | None = None
+    epic_create: ProjectCopilotEpicCreateDto | None = None
+    sprint_create: ProjectCopilotSprintCreateDto | None = None
+
+
+class ProjectCopilotResponseDto(NovaTaskBaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    mode: Literal["ASK", "AGENT"]
+    reply: str = ""
+    warnings: list[str] = Field(default_factory=list)
+    referenced_files: list[ProjectCopilotReferencedFileDto] = Field(default_factory=list)
+    proposals: list[ProjectCopilotProposalDto] = Field(default_factory=list)
+
+    @model_validator(mode="before")
+    @classmethod
+    def ensure_reply_text(cls, value: object) -> object:
+        if not isinstance(value, dict):
+            return value
+
+        data = dict(value)
+        if data.get("reply") is None:
+            proposals = data.get("proposals") or []
+            mode = data.get("mode")
+            if proposals:
+                data["reply"] = "I prepared reviewable project suggestions based on the current context."
+            elif mode == "ASK":
+                data["reply"] = "I reviewed the project context and I am ready to keep iterating with you."
+            else:
+                data["reply"] = "I reviewed the project context."
+        return data
 
 
 class IssueSubtaskDraftDto(NovaTaskBaseModel):

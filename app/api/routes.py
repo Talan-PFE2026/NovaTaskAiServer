@@ -26,6 +26,8 @@ from app.schemas.contracts import (
     IssueSummaryRequest,
     IntakeTriageRequest,
     IntakeTriageDto,
+    ProjectCopilotChatRequest,
+    ProjectCopilotResponseDto,
     ProjectDraftDto,
     SearchQueryRequest,
     SemanticSearchDto,
@@ -52,6 +54,15 @@ def draft_project(
     runtime: Annotated[ServiceRuntime, Depends(get_service_runtime)],
 ) -> AiExecuteResponse[ProjectDraftDto]:
     return runtime.workflow_service.execute_project_draft(db, request)
+
+
+@router.post("/projects/copilot/chat", response_model=AiExecuteResponse[ProjectCopilotResponseDto])
+def project_copilot_chat(
+    request: AiExecuteRequest[ProjectCopilotChatRequest],
+    db: Annotated[Session, Depends(get_db_session)],
+    runtime: Annotated[ServiceRuntime, Depends(get_service_runtime)],
+) -> AiExecuteResponse[ProjectCopilotResponseDto]:
+    return runtime.workflow_service.execute_project_copilot(db, request)
 
 
 @router.post("/drafts/issue", response_model=AiExecuteResponse[IssueDraftDto])

@@ -37,10 +37,11 @@ class ServiceRuntime:
 
     def initialize(self) -> None:
         logger.info(
-            "Initializing service runtime environment=%s internal_base_url=%s ollama_base_url=%s chat_provider=%s fast_model=%s reasoning_model=%s embedding_model=%s auto_create_schema=%s",
+            "Initializing service runtime environment=%s internal_base_url=%s ollama_base_url=%s nvidia_base_url=%s chat_provider=%s fast_model=%s reasoning_model=%s embedding_model=%s auto_create_schema=%s",
             self.settings.environment,
             self.settings.novatask_internal_base_url,
             self.settings.ollama_base_url,
+            self.settings.nvidia_base_url,
             self.settings.chat_provider_default,
             self.settings.chat_model_fast,
             self.settings.chat_model_reasoning,

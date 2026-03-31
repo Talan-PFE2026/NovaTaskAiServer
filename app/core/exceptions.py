@@ -58,7 +58,10 @@ def provider_request_error(
             f"{_response_excerpt(response)}"
         )
         if response.status_code == 404 and model_name:
-            detail += f" Pull the model first, for example: `ollama pull {model_name}`."
+            if provider_name == "ollama":
+                detail += f" Pull the model first, for example: `ollama pull {model_name}`."
+            elif provider_name == "nvidia":
+                detail += " Check that the NVIDIA model name is correct and available to your API key."
         return ServiceError(
             status_code=status_code,
             error=error,

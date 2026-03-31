@@ -31,6 +31,11 @@ from app.schemas.contracts import (
     IssueSummaryDto,
     IssueSummaryRequest,
     IntakeTriageRequest,
+    ProjectCopilotChatRequest,
+    ProjectCopilotAttachmentDto,
+    ProjectCopilotConversationTurnDto,
+    ProjectCopilotReferencedFileDto,
+    ProjectCopilotResponseDto,
     ProjectDraftDto,
     SearchQueryRequest,
     SemanticSearchDto,
@@ -41,6 +46,11 @@ from app.schemas.contracts import (
 
 SchemaT = TypeVar("SchemaT", bound=BaseModel)
 logger = logging.getLogger(__name__)
+
+MAX_COPILOT_MESSAGE_CHARS = 2_000
+MAX_COPILOT_ATTACHMENT_EXTRACT_CHARS = 2_500
+MAX_COPILOT_CONVERSATION_TURNS = 8
+MAX_COPILOT_CONVERSATION_CHARS = 7_000
 
 
 @dataclass(slots=True)
@@ -82,6 +92,50 @@ class WorkflowService:
                 entity_type="PROJECT_DRAFT",
             ),
             prompt_context={"project_context": None},
+        )
+
+    def execute_project_copilot(
+        self,
+        db: Session,
+        request: AiExecuteRequest[ProjectCopilotChatRequest],
+    ) -> AiExecuteResponse[ProjectCopilotResponseDto]:
+        project_id = self._require_project_id(request)
+        project_snapshot = self.internal_client.get_project_snapshot(project_id, request.request_id)
+        compact_payload = self._compact_project_copilot_payload(request.payload)
+        compact_request = request.model_copy(update={"payload": compact_payload})
+        referenced_files = [
+            ProjectCopilotReferencedFileDto(
+                name=attachment.name,
+                mime_type=attachment.mime_type,
+                extraction_status=attachment.extraction_status,
+            )
+            for attachment in request.payload.attachments
+        ]
+        attachment_warnings = [
+            f"{attachment.name} was attached as metadata only, so the copilot could not read its full contents."
+            for attachment in request.payload.attachments
+            if attachment.extraction_status != "TEXT_EXTRACTED"
+        ]
+        return self._execute_structured(
+            db,
+            compact_request,
+            response_model=ProjectCopilotResponseDto,
+            plan=FeaturePlan(
+                feature="project-copilot",
+                prompt_feature="project_copilot",
+                prompt_version="v1",
+                model_tier="reasoning",
+                entity_type="PROJECT",
+            ),
+            prompt_context={"project_context": project_snapshot.as_dict()},
+            entity_id=project_id,
+            result_transform=lambda model: model.model_copy(
+                update={
+                    "mode": compact_payload.mode,
+                    "referenced_files": referenced_files,
+                    "warnings": [*model.warnings, *attachment_warnings],
+                },
+            ),
         )
 
     def execute_issue_draft(
@@ -465,6 +519,70 @@ class WorkflowService:
             warnings=warnings,
             result=result,
         )
+
+    def _compact_project_copilot_payload(
+        self,
+        payload: ProjectCopilotChatRequest,
+    ) -> ProjectCopilotChatRequest:
+        return payload.model_copy(
+            update={
+                "message": self._trim_text(payload.message, MAX_COPILOT_MESSAGE_CHARS),
+                "conversation": self._compact_copilot_conversation(payload.conversation),
+                "attachments": self._compact_copilot_attachments(payload.attachments),
+            },
+        )
+
+    def _compact_copilot_conversation(
+        self,
+        conversation: list[ProjectCopilotConversationTurnDto],
+    ) -> list[ProjectCopilotConversationTurnDto]:
+        recent_turns = conversation[-MAX_COPILOT_CONVERSATION_TURNS:]
+        selected: list[ProjectCopilotConversationTurnDto] = []
+        total_chars = 0
+
+        for turn in reversed(recent_turns):
+            compact_content = self._trim_text(turn.content, 1_200)
+            if not compact_content:
+                continue
+
+            if selected and total_chars + len(compact_content) > MAX_COPILOT_CONVERSATION_CHARS:
+                break
+
+            selected.append(
+                ProjectCopilotConversationTurnDto(
+                    role=turn.role,
+                    content=compact_content,
+                ),
+            )
+            total_chars += len(compact_content)
+
+        return list(reversed(selected))
+
+    def _compact_copilot_attachments(
+        self,
+        attachments: list[ProjectCopilotAttachmentDto],
+    ) -> list[ProjectCopilotAttachmentDto]:
+        compact: list[ProjectCopilotAttachmentDto] = []
+        for attachment in attachments[:5]:
+            compact.append(
+                attachment.model_copy(
+                    update={
+                        "extracted_text": self._trim_text(
+                            attachment.extracted_text,
+                            MAX_COPILOT_ATTACHMENT_EXTRACT_CHARS,
+                        ),
+                    },
+                ),
+            )
+        return compact
+
+    def _trim_text(self, value: str | None, limit: int) -> str | None:
+        if value is None:
+            return None
+        normalized = value.strip()
+        if not normalized:
+            return ""
+        return normalized[:limit]
 
     def _rank_assignment_candidates(self, title: str, description: str | None, labels: list, members: list) -> list[AssignmentCandidateDto]:
         issue_text = f"{title} {description or ''} {' '.join(label.name for label in labels)}".lower()
