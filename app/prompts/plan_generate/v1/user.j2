@@ -1,0 +1,17 @@
+Actor:
+{{ request.actor }}
+
+Planner context:
+{{ planner_context }}
+
+User prompt:
+{{ payload.prompt }}
+
+Attached materials:
+{% if payload.attachments %}
+{{ payload.attachments }}
+{% else %}
+[]
+{% endif %}
+
+Create a reviewable backlog draft that fits the current project and fills the most useful missing work.

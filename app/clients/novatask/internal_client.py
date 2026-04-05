@@ -11,9 +11,11 @@ from app.schemas.contracts import (
     AiAttachmentDownloadDto,
     AiIntakeSubmissionContextDto,
     AiIssueContextDto,
+    AiPlannerContextDto,
     AiProjectMembersDto,
     AiProjectSnapshotDto,
     AiSprintContextDto,
+    IndexDocumentDto,
     IndexPageDto,
 )
 
@@ -82,6 +84,11 @@ class NovaTaskInternalClient:
             ),
         )
 
+    def get_planner_context(self, project_id: str, request_id: str | None) -> AiPlannerContextDto:
+        return AiPlannerContextDto.model_validate(
+            self._get(f"/internal/ai/projects/{project_id}/planner-context", request_id),
+        )
+
     def get_issue_context(
         self,
         project_id: str,
@@ -134,5 +141,36 @@ class NovaTaskInternalClient:
                 f"/internal/ai/projects/{project_id}/index/{entity_type}",
                 request_id,
                 params={"page": page, "size": size},
+            ),
+        )
+
+    def get_index_document(
+        self,
+        project_id: str,
+        entity_type: str,
+        entity_id: str,
+        request_id: str | None,
+    ) -> IndexDocumentDto:
+        return IndexDocumentDto.model_validate(
+            self._get(
+                f"/internal/ai/projects/{project_id}/index-documents/{entity_type}/{entity_id}",
+                request_id,
+            ),
+        )
+
+    def export_index_documents(
+        self,
+        project_id: str,
+        entity_type: str,
+        request_id: str | None,
+        *,
+        page: int = 0,
+        size: int = 100,
+    ) -> IndexPageDto:
+        return IndexPageDto.model_validate(
+            self._get(
+                f"/internal/ai/projects/{project_id}/index-documents",
+                request_id,
+                params={"entityType": entity_type, "page": page, "size": size},
             ),
         )

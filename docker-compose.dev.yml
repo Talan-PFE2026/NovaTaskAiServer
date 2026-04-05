@@ -18,19 +18,6 @@ services:
     networks:
       - novatask-ai-dev
 
-  redis:
-    image: redis:7-alpine
-    restart: unless-stopped
-    ports:
-      - "${AI_REDIS_PORT:-6380}:6379"
-    healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
-      interval: 10s
-      timeout: 5s
-      retries: 5
-    networks:
-      - novatask-ai-dev
-
   kafka:
     image: apache/kafka:4.0.1
     restart: unless-stopped
@@ -58,53 +45,6 @@ services:
     networks:
       - novatask-ai-dev
 
-  ai-worker:
-    build:
-      context: .
-      dockerfile: Dockerfile
-    restart: unless-stopped
-    command: ["celery", "--app", "app.tasks.celery_app:celery_app", "worker", "--loglevel=INFO"]
-    depends_on:
-      ai-db:
-        condition: service_healthy
-      redis:
-        condition: service_healthy
-      kafka:
-        condition: service_healthy
-    environment:
-      PYTHONPATH: /app
-      NOVATASK_INTERNAL_BASE_URL: ${NOVATASK_INTERNAL_BASE_URL:-http://host.docker.internal:8080}
-      NOVATASK_INTERNAL_API_KEY: ${NOVATASK_INTERNAL_API_KEY:-change-me}
-      NOVATASK_INTERNAL_SERVICE_NAME: ${NOVATASK_INTERNAL_SERVICE_NAME:-novatask-ai-service}
-      CHAT_PROVIDER_DEFAULT: ${CHAT_PROVIDER_DEFAULT:-ollama}
-      EMBEDDING_PROVIDER: ${EMBEDDING_PROVIDER:-ollama}
-      CHAT_MODEL_FAST: ${CHAT_MODEL_FAST:-qwen2.5:7b}
-      CHAT_MODEL_REASONING: ${CHAT_MODEL_REASONING:-qwen2.5:14b}
-      EMBEDDING_MODEL: ${EMBEDDING_MODEL:-nomic-embed-text}
-      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://host.docker.internal:11434}
-      GROQ_API_KEY: ${GROQ_API_KEY:-}
-      GROQ_BASE_URL: ${GROQ_BASE_URL:-https://api.groq.com/openai/v1}
-      NVIDIA_API_KEY: ${NVIDIA_API_KEY:-}
-      NVIDIA_BASE_URL: ${NVIDIA_BASE_URL:-https://integrate.api.nvidia.com/v1}
-      NVIDIA_CHAT_TOP_P: ${NVIDIA_CHAT_TOP_P:-0.95}
-      NVIDIA_CHAT_THINKING: ${NVIDIA_CHAT_THINKING:-false}
-      NVIDIA_CHAT_MAX_TOKENS: ${NVIDIA_CHAT_MAX_TOKENS:-2048}
-      DATABASE_URL: postgresql+psycopg://${AI_POSTGRES_USER:-novatask}:${AI_POSTGRES_PASSWORD:-novatask}@ai-db:5432/${AI_POSTGRES_DB:-novatask_ai}
-      REDIS_URL: redis://redis:6379/0
-      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
-      KAFKA_TOPIC_DOMAIN_EVENTS: ${KAFKA_TOPIC_DOMAIN_EVENTS:-novatask.domain-events.v1}
-      MAX_CHUNK_TOKENS: ${MAX_CHUNK_TOKENS:-512}
-      SEARCH_TOP_K: ${SEARCH_TOP_K:-8}
-      AUTO_CREATE_SCHEMA: "false"
-      VALIDATE_PROVIDER_MODELS_ON_STARTUP: ${VALIDATE_PROVIDER_MODELS_ON_STARTUP:-false}
-      FEATURE_CHAT_PROVIDERS_JSON: ${FEATURE_CHAT_PROVIDERS_JSON:-}
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
-    volumes:
-      - .:/app
-    networks:
-      - novatask-ai-dev
-
   ai-events:
     build:
       context: .
@@ -114,37 +54,28 @@ services:
     depends_on:
       ai-db:
         condition: service_healthy
-      redis:
-        condition: service_healthy
       kafka:
         condition: service_healthy
     environment:
       PYTHONPATH: /app
-      NOVATASK_INTERNAL_BASE_URL: ${NOVATASK_INTERNAL_BASE_URL:-http://host.docker.internal:8080}
+      NOVATASK_INTERNAL_BASE_URL: http://host.docker.internal:8080
       NOVATASK_INTERNAL_API_KEY: ${NOVATASK_INTERNAL_API_KEY:-change-me}
       NOVATASK_INTERNAL_SERVICE_NAME: ${NOVATASK_INTERNAL_SERVICE_NAME:-novatask-ai-service}
       CHAT_PROVIDER_DEFAULT: ${CHAT_PROVIDER_DEFAULT:-ollama}
       EMBEDDING_PROVIDER: ${EMBEDDING_PROVIDER:-ollama}
-      CHAT_MODEL_FAST: ${CHAT_MODEL_FAST:-qwen2.5:7b}
-      CHAT_MODEL_REASONING: ${CHAT_MODEL_REASONING:-qwen2.5:14b}
+      CHAT_MODEL_FAST: ${CHAT_MODEL_FAST:-qwen3:8b}
+      CHAT_MODEL_REASONING: ${CHAT_MODEL_REASONING:-qwen3:8b}
       EMBEDDING_MODEL: ${EMBEDDING_MODEL:-nomic-embed-text}
-      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://host.docker.internal:11434}
-      GROQ_API_KEY: ${GROQ_API_KEY:-}
-      GROQ_BASE_URL: ${GROQ_BASE_URL:-https://api.groq.com/openai/v1}
-      NVIDIA_API_KEY: ${NVIDIA_API_KEY:-}
+      OLLAMA_BASE_URL: http://host.docker.internal:11434
       NVIDIA_BASE_URL: ${NVIDIA_BASE_URL:-https://integrate.api.nvidia.com/v1}
-      NVIDIA_CHAT_TOP_P: ${NVIDIA_CHAT_TOP_P:-0.95}
-      NVIDIA_CHAT_THINKING: ${NVIDIA_CHAT_THINKING:-false}
-      NVIDIA_CHAT_MAX_TOKENS: ${NVIDIA_CHAT_MAX_TOKENS:-2048}
+      NVIDIA_API_KEY: ${NVIDIA_API_KEY:-}
       DATABASE_URL: postgresql+psycopg://${AI_POSTGRES_USER:-novatask}:${AI_POSTGRES_PASSWORD:-novatask}@ai-db:5432/${AI_POSTGRES_DB:-novatask_ai}
-      REDIS_URL: redis://redis:6379/0
       KAFKA_BOOTSTRAP_SERVERS: kafka:9092
       KAFKA_TOPIC_DOMAIN_EVENTS: ${KAFKA_TOPIC_DOMAIN_EVENTS:-novatask.domain-events.v1}
       MAX_CHUNK_TOKENS: ${MAX_CHUNK_TOKENS:-512}
       SEARCH_TOP_K: ${SEARCH_TOP_K:-8}
       AUTO_CREATE_SCHEMA: "false"
       VALIDATE_PROVIDER_MODELS_ON_STARTUP: ${VALIDATE_PROVIDER_MODELS_ON_STARTUP:-false}
-      FEATURE_CHAT_PROVIDERS_JSON: ${FEATURE_CHAT_PROVIDERS_JSON:-}
     extra_hosts:
       - "host.docker.internal:host-gateway"
     volumes:

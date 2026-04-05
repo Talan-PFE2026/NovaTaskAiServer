@@ -12,28 +12,25 @@ from app.api.dependencies import (
     get_service_runtime,
     verify_internal_auth,
 )
+from app.events.consumer import dispatch_domain_event
 from app.runtime import ServiceRuntime
 from app.schemas.contracts import (
+    AiIndexSyncEventDto,
     AiActorDto,
     AiExecuteRequest,
     AiExecuteResponse,
-    AssignmentSuggestionRequest,
-    AssignmentSuggestionResultDto,
-    DraftIssueRequest,
-    DraftProjectRequest,
-    IssueDraftDto,
-    IssueSummaryDto,
+    BacklogPlanDraftDto,
+    ChatRespondDto,
+    ChatRespondRequest,
+    CommentSummaryDto,
     IssueSummaryRequest,
-    IntakeTriageRequest,
-    IntakeTriageDto,
-    ProjectCopilotChatRequest,
-    ProjectCopilotResponseDto,
-    ProjectDraftDto,
+    OperationAcceptedDto,
+    PlanGenerateRequest,
+    PlanReviseRequest,
     SearchQueryRequest,
     SemanticSearchDto,
-    SprintSummaryDto,
-    SprintSummaryRequest,
 )
+from app.tasks.indexing import queue_reindex_project
 
 router = APIRouter(prefix="/v1", dependencies=[Depends(verify_internal_auth)])
 
@@ -47,105 +44,81 @@ def _required_payload_id(value: str | None, field_name: str) -> str:
     )
 
 
-@router.post("/drafts/project", response_model=AiExecuteResponse[ProjectDraftDto])
-def draft_project(
-    request: AiExecuteRequest[DraftProjectRequest],
+@router.post("/chat/respond", response_model=AiExecuteResponse[ChatRespondDto])
+def chat_respond(
+    request: AiExecuteRequest[ChatRespondRequest],
     db: Annotated[Session, Depends(get_db_session)],
     runtime: Annotated[ServiceRuntime, Depends(get_service_runtime)],
-) -> AiExecuteResponse[ProjectDraftDto]:
-    return runtime.workflow_service.execute_project_draft(db, request)
+) -> AiExecuteResponse[ChatRespondDto]:
+    return runtime.workflow_service.execute_chat_respond(db, request)
 
 
-@router.post("/projects/copilot/chat", response_model=AiExecuteResponse[ProjectCopilotResponseDto])
-def project_copilot_chat(
-    request: AiExecuteRequest[ProjectCopilotChatRequest],
+@router.post("/plans/generate", response_model=AiExecuteResponse[BacklogPlanDraftDto], include_in_schema=False)
+def plan_generate(
+    request: AiExecuteRequest[PlanGenerateRequest],
     db: Annotated[Session, Depends(get_db_session)],
     runtime: Annotated[ServiceRuntime, Depends(get_service_runtime)],
-) -> AiExecuteResponse[ProjectCopilotResponseDto]:
-    return runtime.workflow_service.execute_project_copilot(db, request)
+) -> AiExecuteResponse[BacklogPlanDraftDto]:
+    return runtime.workflow_service.execute_plan_generate(db, request)
 
 
-@router.post("/drafts/issue", response_model=AiExecuteResponse[IssueDraftDto])
-def draft_issue(
-    request: AiExecuteRequest[DraftIssueRequest],
+@router.post("/plans/revise", response_model=AiExecuteResponse[BacklogPlanDraftDto], include_in_schema=False)
+def plan_revise(
+    request: AiExecuteRequest[PlanReviseRequest],
     db: Annotated[Session, Depends(get_db_session)],
     runtime: Annotated[ServiceRuntime, Depends(get_service_runtime)],
-) -> AiExecuteResponse[IssueDraftDto]:
-    return runtime.workflow_service.execute_issue_draft(db, request)
+) -> AiExecuteResponse[BacklogPlanDraftDto]:
+    return runtime.workflow_service.execute_plan_revise(db, request)
 
 
-@router.post("/assignment/suggest", response_model=AiExecuteResponse[AssignmentSuggestionResultDto])
-def assignment_suggest(
-    request: AiExecuteRequest[AssignmentSuggestionRequest],
+@router.post("/issues/comment-summary", response_model=AiExecuteResponse[CommentSummaryDto])
+def comment_summary(
+    request: AiExecuteRequest[IssueSummaryRequest],
     db: Annotated[Session, Depends(get_db_session)],
     runtime: Annotated[ServiceRuntime, Depends(get_service_runtime)],
-) -> AiExecuteResponse[AssignmentSuggestionResultDto]:
-    return runtime.workflow_service.execute_assignment_suggestion(db, request)
+) -> AiExecuteResponse[CommentSummaryDto]:
+    issue_id = _required_payload_id(request.payload.issue_id, "issueId")
+    return runtime.workflow_service.execute_comment_summary(db, request, issue_id)
 
 
-@router.post("/sprints/summary", response_model=AiExecuteResponse[SprintSummaryDto])
-def sprint_summary(
-    request: AiExecuteRequest[SprintSummaryRequest],
-    db: Annotated[Session, Depends(get_db_session)],
-    runtime: Annotated[ServiceRuntime, Depends(get_service_runtime)],
-) -> AiExecuteResponse[SprintSummaryDto]:
-    sprint_id = _required_payload_id(request.payload.sprint_id, "sprintId")
-    return runtime.workflow_service.execute_sprint_summary(db, request, sprint_id)
-
-
-@router.post("/sprints/{sprint_id}/summary", response_model=AiExecuteResponse[SprintSummaryDto], include_in_schema=False)
-def sprint_summary_with_path(
-    sprint_id: str,
-    request: AiExecuteRequest[SprintSummaryRequest],
-    db: Annotated[Session, Depends(get_db_session)],
-    runtime: Annotated[ServiceRuntime, Depends(get_service_runtime)],
-) -> AiExecuteResponse[SprintSummaryDto]:
-    merged_request = request.model_copy(update={"payload": request.payload.model_copy(update={"sprint_id": sprint_id})})
-    return runtime.workflow_service.execute_sprint_summary(db, merged_request, sprint_id)
-
-
-@router.post("/intake/triage", response_model=AiExecuteResponse[IntakeTriageDto])
-def intake_triage(
-    request: AiExecuteRequest[IntakeTriageRequest],
-    db: Annotated[Session, Depends(get_db_session)],
-    runtime: Annotated[ServiceRuntime, Depends(get_service_runtime)],
-) -> AiExecuteResponse[IntakeTriageDto]:
-    submission_id = _required_payload_id(request.payload.submission_id, "submissionId")
-    return runtime.workflow_service.execute_intake_triage(db, request, submission_id)
-
-
-@router.post("/intake/{submission_id}/triage", response_model=AiExecuteResponse[IntakeTriageDto], include_in_schema=False)
-def intake_triage_with_path(
-    submission_id: str,
-    request: AiExecuteRequest[IntakeTriageRequest],
-    db: Annotated[Session, Depends(get_db_session)],
-    runtime: Annotated[ServiceRuntime, Depends(get_service_runtime)],
-) -> AiExecuteResponse[IntakeTriageDto]:
-    merged_request = request.model_copy(
-        update={"payload": request.payload.model_copy(update={"submission_id": submission_id})},
-    )
-    return runtime.workflow_service.execute_intake_triage(db, merged_request, submission_id)
-
-
-@router.post("/issues/summary", response_model=AiExecuteResponse[IssueSummaryDto])
+@router.post("/issues/summary", response_model=AiExecuteResponse[CommentSummaryDto], include_in_schema=False)
 def issue_summary(
     request: AiExecuteRequest[IssueSummaryRequest],
     db: Annotated[Session, Depends(get_db_session)],
     runtime: Annotated[ServiceRuntime, Depends(get_service_runtime)],
-) -> AiExecuteResponse[IssueSummaryDto]:
+) -> AiExecuteResponse[CommentSummaryDto]:
     issue_id = _required_payload_id(request.payload.issue_id, "issueId")
-    return runtime.workflow_service.execute_issue_summary(db, request, issue_id)
+    return runtime.workflow_service.execute_comment_summary(db, request, issue_id)
 
 
-@router.post("/issues/{issue_id}/summary", response_model=AiExecuteResponse[IssueSummaryDto], include_in_schema=False)
+@router.post(
+    "/issues/{issue_id}/comment-summary",
+    response_model=AiExecuteResponse[CommentSummaryDto],
+    include_in_schema=False,
+)
+def comment_summary_with_path(
+    issue_id: str,
+    request: AiExecuteRequest[IssueSummaryRequest],
+    db: Annotated[Session, Depends(get_db_session)],
+    runtime: Annotated[ServiceRuntime, Depends(get_service_runtime)],
+) -> AiExecuteResponse[CommentSummaryDto]:
+    merged_request = request.model_copy(update={"payload": request.payload.model_copy(update={"issue_id": issue_id})})
+    return runtime.workflow_service.execute_comment_summary(db, merged_request, issue_id)
+
+
+@router.post(
+    "/issues/{issue_id}/summary",
+    response_model=AiExecuteResponse[CommentSummaryDto],
+    include_in_schema=False,
+)
 def issue_summary_with_path(
     issue_id: str,
     request: AiExecuteRequest[IssueSummaryRequest],
     db: Annotated[Session, Depends(get_db_session)],
     runtime: Annotated[ServiceRuntime, Depends(get_service_runtime)],
-) -> AiExecuteResponse[IssueSummaryDto]:
+) -> AiExecuteResponse[CommentSummaryDto]:
     merged_request = request.model_copy(update={"payload": request.payload.model_copy(update={"issue_id": issue_id})})
-    return runtime.workflow_service.execute_issue_summary(db, merged_request, issue_id)
+    return runtime.workflow_service.execute_comment_summary(db, merged_request, issue_id)
 
 
 @router.get("/search", response_model=AiExecuteResponse[SemanticSearchDto])
@@ -167,3 +140,25 @@ def semantic_search(
         context_hints=None,
     )
     return runtime.workflow_service.execute_semantic_search(db, request)
+
+
+@router.post("/events/index-sync", status_code=status.HTTP_202_ACCEPTED)
+def ingest_domain_event(event: AiIndexSyncEventDto) -> None:
+    dispatch_domain_event(event)
+
+
+@router.post(
+    "/index/projects/{project_id}/reindex",
+    response_model=OperationAcceptedDto,
+    status_code=status.HTTP_202_ACCEPTED,
+)
+def reindex_project_documents(
+    project_id: str,
+    db: Annotated[Session, Depends(get_db_session)],
+    request_id: Annotated[str, Depends(ensure_request_id)],
+) -> OperationAcceptedDto:
+    queue_reindex_project(db, project_id=project_id, request_id=request_id)
+    return OperationAcceptedDto(
+        status="QUEUED",
+        message=f"Queued semantic reindex for project {project_id}.",
+    )

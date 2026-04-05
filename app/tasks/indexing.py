@@ -1,11 +1,19 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from time import sleep
 from typing import Any
 
+from sqlalchemy import select
+
+from app.db.models import ReindexJob
 from app.retrieval.service import IndexDocumentInput
 from app.runtime import get_runtime
-from app.tasks.celery_app import celery_app
+from app.schemas.contracts import IndexDocumentDto
+
+SUPPORTED_INDEX_ENTITY_TYPES = {"ISSUE", "COMMENT"}
+REINDEX_JOB_TYPE = "FULL_PROJECT"
+REINDEX_POLL_INTERVAL_SECONDS = 5.0
 
 
 def _payload_value(payload: dict[str, Any], *keys: str) -> str | None:
@@ -16,17 +24,52 @@ def _payload_value(payload: dict[str, Any], *keys: str) -> str | None:
     return None
 
 
-@celery_app.task(name="index_issue")
+def _parse_datetime(value: Any) -> datetime | None:
+    if not value:
+        return None
+    if isinstance(value, datetime):
+        return value
+    text = str(value).strip()
+    if not text:
+        return None
+    try:
+        return datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+
+
+def _join_parts(*parts: Any) -> str:
+    normalized = [str(part).strip() for part in parts if part and str(part).strip()]
+    return "\n\n".join(normalized)
+
+
+def _entity_source_url(
+    project_id: str,
+    entity_type: str,
+    entity_id: str,
+    *,
+    parent_entity_id: str | None = None,
+) -> str:
+    if entity_type == "ISSUE":
+        return f"/projects/{project_id}/backlog?issueId={entity_id}"
+    if entity_type == "COMMENT":
+        issue_id = parent_entity_id or entity_id
+        return f"/projects/{project_id}/backlog?issueId={issue_id}"
+    return f"/projects/{project_id}/search"
+
+
 def index_issue(project_id: str, issue_id: str, request_id: str | None = None) -> None:
     runtime = get_runtime()
     with runtime.session_factory() as db:
         issue = runtime.internal_client.get_issue_context(project_id, issue_id, request_id)
-        body = "\n\n".join(
-            [
-                issue.title,
-                issue.description or "",
-                "\n".join(comment.body for comment in issue.comments),
-            ],
+        body = _join_parts(
+            issue.title,
+            issue.description or "",
+            f"Status: {issue.status}",
+            f"Priority: {issue.priority}",
+            f"Type: {issue.type}",
+            "Labels: " + ", ".join(label.name for label in issue.labels) if issue.labels else "",
+            "\n".join(comment.body for comment in issue.comments),
         ).strip()
         runtime.retrieval_service.index_document(
             db,
@@ -37,19 +80,19 @@ def index_issue(project_id: str, issue_id: str, request_id: str | None = None) -
                 entity_id=issue_id,
                 title=issue.title,
                 body=body,
-                source_updated_at=datetime.now(UTC),
+                source_updated_at=_parse_datetime(getattr(issue, "updated_at", None)) or datetime.now(UTC),
+                source_url=_entity_source_url(project_id, "ISSUE", issue_id),
             ),
         )
         db.commit()
 
 
-@celery_app.task(name="index_comment")
 def index_comment(project_id: str, payload: dict[str, Any], request_id: str | None = None) -> None:
     runtime = get_runtime()
     comment_id = _payload_value(payload, "commentId", "comment_id", "id")
     body = _payload_value(payload, "body", "content")
     issue_id = _payload_value(payload, "issueId", "issue_id")
-    if not comment_id or not body:
+    if not comment_id or not body or not issue_id:
         return
     with runtime.session_factory() as db:
         runtime.retrieval_service.index_document(
@@ -63,140 +106,172 @@ def index_comment(project_id: str, payload: dict[str, Any], request_id: str | No
                 title=f"Comment {comment_id}",
                 body=body,
                 source_updated_at=datetime.now(UTC),
+                source_url=_entity_source_url(project_id, "COMMENT", comment_id, parent_entity_id=issue_id),
             ),
         )
         db.commit()
 
 
-@celery_app.task(name="index_attachment")
-def index_attachment(project_id: str, payload: dict[str, Any], request_id: str | None = None) -> None:
-    runtime = get_runtime()
-    attachment_id = _payload_value(payload, "attachmentId", "attachment_id", "id")
-    issue_id = _payload_value(payload, "issueId", "issue_id")
-    if not attachment_id:
+def delete_document(
+    project_id: str,
+    entity_type: str,
+    entity_id: str,
+    source_updated_at: str | None = None,
+) -> None:
+    if entity_type not in SUPPORTED_INDEX_ENTITY_TYPES:
         return
-    text, attachment_meta = runtime.retrieval_service.download_attachment_text(
-        runtime.internal_client,
-        request_id,
-        attachment_id,
-    )
-    if not text.strip():
+    runtime = get_runtime()
+    with runtime.session_factory() as db:
+        runtime.retrieval_service.delete_document(
+            db,
+            project_id,
+            entity_type,
+            entity_id,
+            source_updated_at=_parse_datetime(source_updated_at),
+        )
+        db.commit()
+
+
+def upsert_document(
+    project_id: str,
+    entity_type: str,
+    entity_id: str,
+    source_updated_at: str | None = None,
+    request_id: str | None = None,
+) -> None:
+    if entity_type not in SUPPORTED_INDEX_ENTITY_TYPES:
         return
+    runtime = get_runtime()
+    document = runtime.internal_client.get_index_document(project_id, entity_type, entity_id, request_id)
     with runtime.session_factory() as db:
-        runtime.retrieval_service.index_document(
-            db,
-            request_id,
-            IndexDocumentInput(
-                project_id=project_id,
-                entity_type="ATTACHMENT",
-                entity_id=attachment_id,
-                parent_entity_id=issue_id,
-                attachment_id=attachment_id,
-                title=attachment_meta["filename"],
-                body=text,
-                source_updated_at=datetime.now(UTC),
-                source_url=attachment_meta["downloadUrl"],
-                extra_metadata={"mimeType": attachment_meta.get("mimeType")},
-            ),
+        _index_document_from_contract(
+            runtime=runtime,
+            db=db,
+            request_id=request_id,
+            document=document,
+            fallback_source_updated_at=_parse_datetime(source_updated_at),
         )
         db.commit()
 
 
-@celery_app.task(name="index_template")
-def index_template(project_id: str, payload: dict[str, Any], request_id: str | None = None) -> None:
-    runtime = get_runtime()
-    template_id = _payload_value(payload, "templateId", "template_id", "id")
-    name = _payload_value(payload, "name", "title")
-    description = _payload_value(payload, "description")
-    if not template_id or not name:
-        return
-    with runtime.session_factory() as db:
-        runtime.retrieval_service.index_document(
-            db,
-            request_id,
-            IndexDocumentInput(
-                project_id=project_id,
-                entity_type="TEMPLATE",
-                entity_id=template_id,
-                title=name,
-                body=description or name,
-                source_updated_at=datetime.now(UTC),
-            ),
-        )
-        db.commit()
+def queue_reindex_project(db, project_id: str, request_id: str | None = None) -> str:
+    existing = db.execute(
+        select(ReindexJob).where(
+            ReindexJob.project_id == project_id,
+            ReindexJob.job_type == REINDEX_JOB_TYPE,
+            ReindexJob.status.in_(("QUEUED", "RUNNING")),
+        ),
+    ).scalar_one_or_none()
+    if existing is not None:
+        return existing.id
+
+    job = ReindexJob(project_id=project_id, job_type=REINDEX_JOB_TYPE, status="QUEUED")
+    db.add(job)
+    db.flush()
+    return job.id
 
 
-@celery_app.task(name="index_intake_submission")
-def index_intake_submission(project_id: str, submission_id: str, request_id: str | None = None) -> None:
-    runtime = get_runtime()
-    with runtime.session_factory() as db:
-        submission = runtime.internal_client.get_intake_submission(submission_id, request_id)
-        body = "\n".join(f"{answer.question}: {answer.answer}" for answer in submission.answers)
-        runtime.retrieval_service.index_document(
-            db,
-            request_id,
-            IndexDocumentInput(
-                project_id=project_id,
-                entity_type="INTAKE_SUBMISSION",
-                entity_id=submission_id,
-                title=submission.form_name,
-                body=body,
-                source_updated_at=datetime.now(UTC),
-            ),
-        )
-        db.commit()
-
-
-@celery_app.task(name="delete_document")
-def delete_document(project_id: str, entity_type: str, entity_id: str) -> None:
-    runtime = get_runtime()
-    with runtime.session_factory() as db:
-        runtime.retrieval_service.delete_document(db, project_id, entity_type, entity_id)
-        db.commit()
-
-
-@celery_app.task(name="reindex_project")
 def reindex_project(project_id: str, request_id: str | None = None) -> None:
     runtime = get_runtime()
-    exporters = {
-        "issues": "ISSUE",
-        "comments": "COMMENT",
-        "templates": "TEMPLATE",
-        "intake-submissions": "INTAKE_SUBMISSION",
-    }
     with runtime.session_factory() as db:
-        for export_name, entity_type in exporters.items():
-            page_number = 0
-            while True:
-                page = runtime.internal_client.export_index_page(
-                    project_id,
-                    export_name,
-                    request_id,
-                    page=page_number,
-                )
-                for item in page.items:
-                    entity_id = _payload_value(item, "entityId", "id")
-                    title = _payload_value(item, "title", "name") or entity_type
-                    content = _payload_value(item, "content", "description", "body") or title
-                    if not entity_id:
-                        continue
-                    runtime.retrieval_service.index_document(
-                        db,
-                        request_id,
-                        IndexDocumentInput(
-                            project_id=project_id,
-                            entity_type=entity_type,
-                            entity_id=entity_id,
-                            parent_entity_id=_payload_value(item, "parentEntityId", "parentId"),
-                            attachment_id=_payload_value(item, "attachmentId"),
-                            title=title,
-                            body=content,
-                            source_updated_at=datetime.now(UTC),
-                            source_url=item.get("sourceUrl"),
-                            extra_metadata=item.get("metadata"),
-                        ),
-                    )
-                if not page.has_next:
-                    break
-                page_number += 1
+        queue_reindex_project(db, project_id=project_id, request_id=request_id)
         db.commit()
+
+
+def run_reindex_worker_forever(poll_interval_seconds: float = REINDEX_POLL_INTERVAL_SECONDS) -> None:
+    runtime = get_runtime()
+    while True:
+        processed = _process_next_reindex_job(runtime)
+        if not processed:
+            sleep(poll_interval_seconds)
+
+
+def _process_next_reindex_job(runtime) -> bool:
+    with runtime.session_factory() as db:
+        job = db.execute(
+            select(ReindexJob)
+            .where(
+                ReindexJob.job_type == REINDEX_JOB_TYPE,
+                ReindexJob.status == "QUEUED",
+            )
+            .order_by(ReindexJob.started_at.asc())
+            .limit(1)
+            .with_for_update(skip_locked=True)
+        ).scalar_one_or_none()
+        if job is None:
+            return False
+
+        job.status = "RUNNING"
+        db.flush()
+        try:
+            _run_reindex_job(runtime, db, job.project_id)
+            job.status = "COMPLETED"
+            job.completed_at = datetime.now(UTC)
+            db.commit()
+            return True
+        except Exception as exc:
+            job.status = "FAILED"
+            job.completed_at = datetime.now(UTC)
+            job.error_message = str(exc)
+            db.commit()
+            raise
+
+
+def _run_reindex_job(runtime, db, project_id: str) -> None:
+    runtime.retrieval_service.delete_project_documents(db, project_id)
+    db.flush()
+    for entity_type in ("ISSUE", "COMMENT"):
+        page_number = 0
+        while True:
+            page = runtime.internal_client.export_index_documents(
+                project_id,
+                entity_type,
+                None,
+                page=page_number,
+            )
+            for item in page.items:
+                document = IndexDocumentDto.model_validate(item)
+                _index_document_from_contract(
+                    runtime=runtime,
+                    db=db,
+                    request_id=None,
+                    document=document,
+                )
+            if not page.has_next:
+                break
+            page_number += 1
+
+
+def _index_document_from_contract(
+    *,
+    runtime,
+    db,
+    request_id: str | None,
+    document: IndexDocumentDto,
+    fallback_source_updated_at: datetime | None = None,
+) -> None:
+    if document.entity_type not in SUPPORTED_INDEX_ENTITY_TYPES:
+        return
+
+    metadata = dict(document.metadata or {})
+    body = document.body or ""
+    runtime.retrieval_service.index_document(
+        db,
+        request_id,
+        IndexDocumentInput(
+            project_id=document.project_id,
+            entity_type=document.entity_type,
+            entity_id=document.entity_id,
+            parent_entity_id=document.parent_entity_id,
+            title=document.title,
+            body=body,
+            source_updated_at=document.source_updated_at or fallback_source_updated_at or datetime.now(UTC),
+            source_url=document.source_url or _entity_source_url(
+                document.project_id,
+                document.entity_type,
+                document.entity_id,
+                parent_entity_id=document.parent_entity_id,
+            ),
+            extra_metadata=metadata,
+        ),
+    )

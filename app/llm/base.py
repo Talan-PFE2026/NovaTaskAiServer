@@ -59,6 +59,9 @@ class ChatModel(ABC):
         messages: Sequence[PromptMessage],
         schema: type[SchemaT],
         options: ChatGenerationOptions,
+        *,
+        repair_model: "ChatModel" | None = None,
+        repair_options: ChatGenerationOptions | None = None,
     ) -> SchemaT:
         schema_json = json.dumps(
             schema.model_json_schema(),
@@ -81,6 +84,8 @@ class ChatModel(ABC):
         try:
             return _validate_structured_json(schema, raw)
         except (json.JSONDecodeError, ValidationError, ValueError, TypeError):
+            repair_executor = repair_model or self
+            repair_request_options = repair_options or options
             repair_messages = list(messages)
             repair_messages.append(
                 PromptMessage(
@@ -92,7 +97,7 @@ class ChatModel(ABC):
                     ),
                 ),
             )
-            repaired = self.generate_text(repair_messages, options)
+            repaired = repair_executor.generate_text(repair_messages, repair_request_options)
             try:
                 return _validate_structured_json(schema, repaired)
             except (json.JSONDecodeError, ValidationError, ValueError, TypeError) as exc:
@@ -100,11 +105,11 @@ class ChatModel(ABC):
                     status_code=502,
                     error="provider_schema_mismatch",
                     detail=(
-                        f"{self.provider.capitalize()} response could not be validated against schema "
+                        f"{repair_executor.provider.capitalize()} response could not be validated against schema "
                         f"'{schema.__name__}' after repair: {exc}"
                     ),
                     retryable=True,
-                    service=self.provider,
+                    service=repair_executor.provider,
                     extra={"schema": schema.__name__},
                 ) from exc
 

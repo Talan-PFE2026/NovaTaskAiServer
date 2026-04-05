@@ -53,6 +53,16 @@ def provider_request_error(
         response = exc.response
         status_code = 503 if response.status_code == 404 else 502
         error = "provider_model_not_found" if response.status_code == 404 else "provider_http_error"
+        retryable = response.status_code >= 500
+        if response.status_code in {401, 403}:
+            error = "provider_auth_error"
+            retryable = False
+        elif response.status_code == 429:
+            error = "provider_rate_limited"
+            retryable = True
+        elif response.status_code == 400:
+            error = "provider_bad_request"
+            retryable = False
         detail = (
             f"{provider_label} returned HTTP {response.status_code}{model_suffix}. "
             f"{_response_excerpt(response)}"
@@ -60,13 +70,15 @@ def provider_request_error(
         if response.status_code == 404 and model_name:
             if provider_name == "ollama":
                 detail += f" Pull the model first, for example: `ollama pull {model_name}`."
-            elif provider_name == "nvidia":
-                detail += " Check that the NVIDIA model name is correct and available to your API key."
+        if response.status_code in {401, 403} and provider_name == "nvidia":
+            detail += " Check that NVIDIA_API_KEY is set correctly."
+        if response.status_code == 429 and provider_name == "nvidia":
+            detail += " NVIDIA rate-limited the request; retry after the quota window resets."
         return ServiceError(
             status_code=status_code,
             error=error,
             detail=detail,
-            retryable=response.status_code >= 500,
+            retryable=retryable,
             service=provider_name,
             upstream_status=response.status_code,
         )
@@ -147,7 +159,14 @@ def internal_service_request_error(
 
 
 def _response_excerpt(response: httpx.Response) -> str:
-    text = response.text.strip()
+    try:
+        text = response.text.strip()
+    except httpx.ResponseNotRead:
+        try:
+            response.read()
+            text = response.text.strip()
+        except Exception:
+            return "The upstream service returned an unreadable response body."
     if not text:
         return "The upstream service did not include a response body."
     normalized = " ".join(text.split())

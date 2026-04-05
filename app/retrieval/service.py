@@ -117,6 +117,12 @@ class RetrievalService:
             db.add(existing)
             db.flush()
         else:
+            if (
+                existing.source_updated_at
+                and document_input.source_updated_at
+                and existing.source_updated_at > document_input.source_updated_at
+            ):
+                return existing.id
             existing.title = document_input.title
             existing.source_updated_at = document_input.source_updated_at
             existing.deleted_at = None
@@ -166,6 +172,8 @@ class RetrievalService:
         project_id: str,
         entity_type: str,
         entity_id: str,
+        *,
+        source_updated_at: datetime | None = None,
     ) -> None:
         document = db.execute(
             select(Document).where(
@@ -175,9 +183,33 @@ class RetrievalService:
             ),
         ).scalar_one_or_none()
         if document is None:
+            document = Document(
+                project_id=project_id,
+                entity_type=entity_type,
+                entity_id=entity_id,
+                title=f"Deleted {entity_type} {entity_id}",
+                source_updated_at=source_updated_at,
+                deleted_at=datetime.now(UTC),
+            )
+            db.add(document)
+            db.flush()
+            return
+        if (
+            document.source_updated_at
+            and source_updated_at
+            and document.source_updated_at > source_updated_at
+        ):
             return
         document.deleted_at = datetime.now(UTC)
+        document.source_updated_at = source_updated_at or document.source_updated_at
         db.execute(delete(DocumentChunk).where(DocumentChunk.document_id == document.id))
+        db.flush()
+
+    def delete_project_documents(self, db: Session, project_id: str) -> None:
+        documents = db.execute(select(Document).where(Document.project_id == project_id)).scalars().all()
+        for document in documents:
+            document.deleted_at = datetime.now(UTC)
+            db.execute(delete(DocumentChunk).where(DocumentChunk.document_id == document.id))
         db.flush()
 
     def search(
@@ -188,6 +220,10 @@ class RetrievalService:
         query: str,
         limit: int,
     ) -> list[SemanticSearchResultDto]:
+        entity_rank = {
+            "ISSUE": 0.03,
+            "COMMENT": 0.0,
+        }
         query_embedding = self.embedding_model.embed_texts(
             [query],
             EmbeddingOptions(model=self.settings.embedding_model, request_id=request_id),
@@ -196,24 +232,71 @@ class RetrievalService:
         rows = db.execute(
             select(DocumentChunk, Document, distance_expr.label("distance"))
             .join(Document, Document.id == DocumentChunk.document_id)
-            .where(DocumentChunk.project_id == project_id, Document.deleted_at.is_(None))
+            .where(
+                DocumentChunk.project_id == project_id,
+                Document.deleted_at.is_(None),
+                DocumentChunk.entity_type.in_(("ISSUE", "COMMENT")),
+            )
             .order_by(distance_expr)
-            .limit(limit),
+            .limit(max(limit * 8, limit)),
         ).all()
-        results: list[SemanticSearchResultDto] = []
+        # Build a lookup of issue titles from the result set so comment chunks
+        # can resolve their parent issue title without an extra query.
+        issue_titles: dict[str, str] = {}
+        for chunk, document, _distance in rows:
+            if chunk.entity_type == "ISSUE":
+                issue_titles[chunk.entity_id] = document.title
+
+        deduped: dict[tuple[str, str], dict[str, object]] = {}
         for chunk, document, distance in rows:
             score = 1 - float(distance)
-            results.append(
+            is_comment = chunk.entity_type == "COMMENT" and chunk.parent_entity_id
+            result_entity_type = "ISSUE" if is_comment else chunk.entity_type
+            result_entity_id = chunk.parent_entity_id if is_comment else chunk.entity_id
+            if result_entity_type not in entity_rank:
+                continue
+            key = (result_entity_type, result_entity_id)
+            bucket = deduped.get(key)
+            if bucket is None:
+                if is_comment:
+                    title = issue_titles.get(result_entity_id, document.title)
+                else:
+                    title = document.title
+                bucket = {
+                    "entity_type": result_entity_type,
+                    "entity_id": result_entity_id,
+                    "title": title,
+                    "source_url": chunk.metadata_json.get("sourceUrl"),
+                    "parent_entity_id": chunk.parent_entity_id,
+                    "score": Decimal("0"),
+                    "evidence_parts": [],
+                }
+                deduped[key] = bucket
+            bucket["score"] = max(bucket["score"], Decimal(str(max(0.0, min(score, 1.0)))))
+            evidence_prefix = "Comment evidence" if chunk.entity_type == "COMMENT" else "Task details"
+            evidence = f"{evidence_prefix}: {chunk.content[:220].strip()}"
+            evidence_parts = bucket["evidence_parts"]
+            if evidence not in evidence_parts:
+                evidence_parts.append(evidence)
+            if not bucket["source_url"] and chunk.metadata_json.get("sourceUrl"):
+                bucket["source_url"] = chunk.metadata_json.get("sourceUrl")
+        results = sorted(
+            [
                 SemanticSearchResultDto(
-                    entity_type=chunk.entity_type,
-                    entity_id=chunk.entity_id,
-                    title=document.title,
-                    snippet=chunk.content[:280],
-                    score=Decimal(str(max(0.0, min(score, 1.0)))),
-                    source_url=chunk.metadata_json.get("sourceUrl"),
-                ),
-            )
-        return results
+                    entity_type=str(item["entity_type"]),
+                    entity_id=str(item["entity_id"]),
+                    title=str(item["title"]),
+                    snippet=" \n".join(str(part) for part in item["evidence_parts"][:2]),
+                    score=Decimal(str(item["score"])),
+                    source_url=str(item["source_url"]) if item["source_url"] else None,
+                    parent_entity_id=str(item["parent_entity_id"]) if item["parent_entity_id"] else None,
+                )
+                for item in deduped.values()
+            ],
+            key=lambda item: float(item.score) + entity_rank.get(item.entity_type, 0.0),
+            reverse=True,
+        )
+        return results[:limit]
 
     def download_attachment_text(
         self,

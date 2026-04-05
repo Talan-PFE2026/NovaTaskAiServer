@@ -21,4 +21,4 @@ class NovaTaskBaseModel(BaseModel):
     )
 
     def as_dict(self) -> dict[str, Any]:
-        return self.model_dump(by_alias=True, exclude_none=True)
+        return self.model_dump(by_alias=True, exclude_none=True, mode="json")

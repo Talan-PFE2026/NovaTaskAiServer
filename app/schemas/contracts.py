@@ -9,16 +9,15 @@ from pydantic import AliasChoices, ConfigDict, Field, model_validator
 from app.schemas.base import NovaTaskBaseModel
 
 FeatureName = Literal[
-    "project-draft",
-    "project-copilot",
-    "issue-draft",
-    "assignment-suggest",
-    "sprint-summary",
-    "intake-triage",
+    "chat-respond",
+    "plan-generate",
+    "plan-revise",
     "issue-summary",
+    "comment-summary",
+    "discussion-summary",
     "semantic-search",
 ]
-ProviderName = Literal["ollama", "groq", "nvidia"]
+ProviderName = Literal["ollama", "nvidia"]
 
 
 class AiActorDto(NovaTaskBaseModel):
@@ -53,12 +52,25 @@ class AiExecuteResponse(NovaTaskBaseModel, Generic[ResultT]):
     result: ResultT
 
 
+class OperationAcceptedDto(NovaTaskBaseModel):
+    status: Literal["QUEUED"]
+    message: str
+
+
 class AiApplyMetadataDto(NovaTaskBaseModel):
     suggestion_id: str
     provider: str
     model: str
     prompt_version: str
     accepted_by_user_id: str
+
+
+class PlannerAttachmentDto(NovaTaskBaseModel):
+    name: str
+    mime_type: str | None = None
+    file_size: int | None = None
+    extracted_text: str | None = None
+    extraction_status: Literal["TEXT_EXTRACTED", "METADATA_ONLY"] = "METADATA_ONLY"
 
 
 class DraftProjectRequest(NovaTaskBaseModel):
@@ -110,9 +122,132 @@ class IssueSummaryRequest(NovaTaskBaseModel):
     include_attachments: bool = False
 
 
+class ChatConversationTurnDto(NovaTaskBaseModel):
+    role: Literal["USER", "ASSISTANT", "SYSTEM"]
+    content: str
+
+
+class ChatRespondRequest(NovaTaskBaseModel):
+    message: str
+    conversation: list[ChatConversationTurnDto] = Field(default_factory=list)
+    current_draft: BacklogPlanDraftDto | None = None
+    mode: Literal["ASK", "AGENT"] = "AGENT"
+    intent: Literal[
+        "CLARIFY_REQUIREMENTS",
+        "NO_PROPOSAL",
+        "CREATE_SPRINT",
+        "CREATE_EPIC",
+        "CREATE_TASK",
+        "CREATE_SUBTASK",
+        "FULL_PLAN",
+        "REVISE_PROPOSAL",
+    ] | None = None
+
+
 class SearchQueryRequest(NovaTaskBaseModel):
     query: str
     limit: int | None = None
+
+
+class PlanGenerateRequest(NovaTaskBaseModel):
+    prompt: str
+    attachments: list[PlannerAttachmentDto] = Field(default_factory=list)
+
+
+class BacklogPlanSprintDraftDto(NovaTaskBaseModel):
+    operation: Literal["CREATE", "UPDATE"] = "CREATE"
+    target_id: str | None = None
+    name: str
+    goal: str | None = None
+    start_date: str | None = None
+    end_date: str | None = None
+
+
+class BacklogPlanIssueDraftDto(NovaTaskBaseModel):
+    client_id: str
+    operation: Literal["CREATE", "UPDATE"] = "CREATE"
+    target_id: str | None = None
+    title: str
+    description: str | None = None
+    type: str = "TASK"
+    priority: str = "MEDIUM"
+    story_points: int | None = None
+    acceptance_criteria: list[str] = Field(default_factory=list)
+    subtasks: list["BacklogPlanIssueDraftDto"] = Field(default_factory=list)
+
+
+class BacklogPlanEpicDraftDto(NovaTaskBaseModel):
+    client_id: str
+    operation: Literal["CREATE", "UPDATE"] = "CREATE"
+    target_id: str | None = None
+    title: str
+    description: str | None = None
+    issues: list[BacklogPlanIssueDraftDto] = Field(default_factory=list)
+
+
+class BacklogPlanDraftDto(NovaTaskBaseModel):
+    summary: str
+    sprint: BacklogPlanSprintDraftDto | None = None
+    epics: list[BacklogPlanEpicDraftDto] = Field(default_factory=list)
+    backlog_items: list[BacklogPlanIssueDraftDto] = Field(default_factory=list)
+
+
+class PlanReviseRequest(NovaTaskBaseModel):
+    feedback: str
+    current_draft: BacklogPlanDraftDto
+
+
+class ChatIntentDto(NovaTaskBaseModel):
+    intent: Literal[
+        "CREATE_SPRINT",
+        "CREATE_EPIC",
+        "CREATE_TASK",
+        "CREATE_SUBTASK",
+        "CREATE_FULL_PLAN",
+        "REVISE_DRAFT",
+        "ANSWER",
+        "OFF_TOPIC",
+    ]
+    rationale: str | None = None
+
+
+class BacklogPlanIssueListDto(NovaTaskBaseModel):
+    issues: list[BacklogPlanIssueDraftDto] = Field(default_factory=list)
+
+
+class BacklogPlanSubtaskListDto(NovaTaskBaseModel):
+    subtasks: list[BacklogPlanIssueDraftDto] = Field(default_factory=list)
+
+
+class ChatRespondDto(NovaTaskBaseModel):
+    intent: Literal[
+        "CREATE_SPRINT",
+        "CREATE_EPIC",
+        "CREATE_TASK",
+        "CREATE_SUBTASK",
+        "CREATE_FULL_PLAN",
+        "REVISE_DRAFT",
+        "ANSWER",
+        "OFF_TOPIC",
+    ]
+    reply: str
+    follow_up_questions: list[str] = Field(default_factory=list)
+    proposal: BacklogPlanDraftDto | None = None
+    warnings: list[str] = Field(default_factory=list)
+
+    @model_validator(mode="before")
+    @classmethod
+    def ensure_reply_text(cls, value: object) -> object:
+        if not isinstance(value, dict):
+            return value
+
+        data = dict(value)
+        if data.get("reply") is None:
+            if data.get("proposal") is not None:
+                data["reply"] = "I prepared a structured backlog proposal for review."
+            else:
+                data["reply"] = "I reviewed the request and I can keep iterating with you."
+        return data
 
 
 class ProjectEpicDraftDto(NovaTaskBaseModel):
@@ -299,6 +434,24 @@ class IssueSummaryDto(NovaTaskBaseModel):
     next_actions: list[str] = Field(default_factory=list)
 
 
+class DiscussionSummaryDto(NovaTaskBaseModel):
+    issue_id: str
+    headline: str
+    summary: str
+    decisions: list[str] = Field(default_factory=list)
+    blockers: list[str] = Field(default_factory=list)
+    next_actions: list[str] = Field(default_factory=list)
+
+
+class CommentSummaryDto(NovaTaskBaseModel):
+    issue_id: str
+    headline: str
+    summary: str
+    decisions: list[str] = Field(default_factory=list)
+    blockers: list[str] = Field(default_factory=list)
+    next_actions: list[str] = Field(default_factory=list)
+
+
 class SemanticSearchResultDto(NovaTaskBaseModel):
     entity_type: str
     entity_id: str
@@ -306,6 +459,7 @@ class SemanticSearchResultDto(NovaTaskBaseModel):
     snippet: str
     score: Decimal
     source_url: str | None = None
+    parent_entity_id: str | None = None
 
 
 class SemanticSearchDto(NovaTaskBaseModel):
@@ -347,6 +501,29 @@ class AiProjectSnapshotDto(NovaTaskBaseModel):
     labels: list[LabelDto] = Field(default_factory=list)
     epics: list[EpicLiteDto] = Field(default_factory=list)
     active_sprint: SprintLiteDto | None = None
+
+
+class AiPlannerIssueLiteDto(NovaTaskBaseModel):
+    issue_id: str
+    title: str
+    description: str | None = None
+    status: str
+    priority: str
+    type: str
+    epic_id: str | None = None
+    parent_id: str | None = None
+    sprint_id: str | None = None
+    story_points: int | None = None
+
+
+class AiPlannerContextDto(NovaTaskBaseModel):
+    project_id: str
+    name: str
+    description: str | None = None
+    labels: list[LabelDto] = Field(default_factory=list)
+    epics: list[EpicLiteDto] = Field(default_factory=list)
+    active_sprint: SprintLiteDto | None = None
+    backlog_items: list[AiPlannerIssueLiteDto] = Field(default_factory=list)
 
 
 class AiMemberSnapshotDto(NovaTaskBaseModel):
@@ -535,6 +712,27 @@ class IndexPageDto(NovaTaskBaseModel):
     total_pages: int = 0
     has_next: bool = False
     next_cursor: str | None = None
+
+
+class IndexDocumentDto(NovaTaskBaseModel):
+    entity_type: str
+    entity_id: str
+    project_id: str
+    parent_entity_id: str | None = None
+    title: str
+    body: str
+    source_updated_at: datetime | None = None
+    source_url: str | None = None
+    metadata: dict[str, Any] = Field(default_factory=dict)
+
+
+class AiIndexSyncEventDto(NovaTaskBaseModel):
+    event_id: str
+    op: Literal["UPSERT", "DELETE"]
+    project_id: str
+    entity_type: Literal["EPIC", "ISSUE", "COMMENT", "ATTACHMENT"]
+    entity_id: str
+    source_updated_at: datetime | None = None
 
 
 class DomainEventDto(NovaTaskBaseModel):
