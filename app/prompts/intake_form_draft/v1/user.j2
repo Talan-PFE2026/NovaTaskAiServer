@@ -1,0 +1,12 @@
+Project: {{ project_name }}
+{% if project_description %}Description: {{ project_description }}{% endif %}
+
+Team members available for assignment rules:
+{{ members }}
+
+User request: {{ prompt }}
+
+Design a practical intake form with relevant fields (TEXT, TEXTAREA, SELECT, CHECKBOX, DATE types).
+Mark the primary title field with title_field_key.
+If team members are provided, suggest assignment rules mapping field values to likely assignees.
+Provide a rationale explaining the form design choices.

@@ -26,13 +26,13 @@ from app.schemas.contracts import (
     AiPlannerIssueLiteDto,
     AssignmentCandidateDto,
     AssignmentSuggestionRequest,
+    AssignmentSuggestionResultDto,
     BacklogPlanDraftDto,
     BacklogPlanEpicDraftDto,
     BacklogPlanIssueListDto,
     BacklogPlanIssueDraftDto,
     BacklogPlanSprintDraftDto,
     BacklogPlanSubtaskListDto,
-    AssignmentSuggestionResultDto,
     ChatConversationTurnDto,
     ChatIntentDto,
     ChatRespondDto,
@@ -42,10 +42,13 @@ from app.schemas.contracts import (
     DraftIssueRequest,
     DraftProjectRequest,
     FeatureName,
+    IntakeFormDraftDto,
+    IntakeFormDraftRequest,
+    IntakeTriageDto,
+    IntakeTriageRequest,
     IssueDraftDto,
     IssueSummaryDto,
     IssueSummaryRequest,
-    IntakeTriageRequest,
     PlanGenerateRequest,
     PlanReviseRequest,
     PlannerAttachmentDto,
@@ -60,7 +63,6 @@ from app.schemas.contracts import (
     SprintLiteDto,
     SprintSummaryDto,
     SprintSummaryRequest,
-    IntakeTriageDto,
 )
 
 SchemaT = TypeVar("SchemaT", bound=BaseModel)
@@ -495,6 +497,34 @@ class WorkflowService:
             prompt_context={"submission_context": submission.as_dict()},
             entity_id=submission_id,
             result_transform=lambda model: model.model_copy(update={"submission_id": submission_id}),
+        )
+
+    def execute_intake_form_draft(
+        self,
+        db: Session,
+        request: AiExecuteRequest[IntakeFormDraftRequest],
+    ) -> AiExecuteResponse[IntakeFormDraftDto]:
+        project_id = self._require_project_id(request)
+        snapshot = self.internal_client.get_project_snapshot(project_id, request.request_id)
+        members = self.internal_client.get_project_members(project_id, request.request_id)
+        return self._execute_structured(
+            db,
+            request,
+            response_model=IntakeFormDraftDto,
+            plan=FeaturePlan(
+                feature="intake-form-draft",
+                prompt_feature="intake_form_draft",
+                prompt_version="v1",
+                model_tier="reasoning",
+                entity_type="PROJECT",
+            ),
+            prompt_context={
+                "prompt": request.payload.prompt,
+                "project_name": snapshot.name,
+                "project_description": snapshot.description or "",
+                "members": [m.as_dict() for m in members.members],
+            },
+            entity_id=project_id,
         )
 
     def execute_issue_summary(
@@ -2236,12 +2266,20 @@ class WorkflowService:
                 reasoning_parts.append("current workload looks manageable")
             if role_bonus:
                 reasoning_parts.append("project role suggests ownership of delivery work")
+            active = member.active_sprint_issue_count or 0
+            availability = "AVAILABLE" if active == 0 else ("PARTIALLY_AVAILABLE" if active <= 2 else "BUSY")
+            matched = [s for s in member.skills if s.lower() in issue_text]
             ranked.append(
                 AssignmentCandidateDto(
                     user_id=member.user_id,
                     display_name=member.display_name,
                     score=Decimal(str(score)),
                     reasoning=", ".join(reasoning_parts) or "balanced fallback candidate",
+                    matched_skills=matched,
+                    project_role=member.project_role,
+                    open_issue_count=member.open_issue_count,
+                    active_sprint_issue_count=member.active_sprint_issue_count,
+                    availability_label=availability,
                 ),
             )
         ranked.sort(key=lambda item: item.score, reverse=True)

@@ -19,10 +19,16 @@ from app.schemas.contracts import (
     AiActorDto,
     AiExecuteRequest,
     AiExecuteResponse,
+    AssignmentSuggestionRequest,
+    AssignmentSuggestionResultDto,
     BacklogPlanDraftDto,
     ChatRespondDto,
     ChatRespondRequest,
     CommentSummaryDto,
+    IntakeFormDraftDto,
+    IntakeFormDraftRequest,
+    IntakeTriageDto,
+    IntakeTriageRequest,
     IssueSummaryRequest,
     OperationAcceptedDto,
     PlanGenerateRequest,
@@ -140,6 +146,34 @@ def semantic_search(
         context_hints=None,
     )
     return runtime.workflow_service.execute_semantic_search(db, request)
+
+
+@router.post("/assignment/suggest", response_model=AiExecuteResponse[AssignmentSuggestionResultDto])
+def assignment_suggest(
+    request: AiExecuteRequest[AssignmentSuggestionRequest],
+    db: Annotated[Session, Depends(get_db_session)],
+    runtime: Annotated[ServiceRuntime, Depends(get_service_runtime)],
+) -> AiExecuteResponse[AssignmentSuggestionResultDto]:
+    return runtime.workflow_service.execute_assignment_suggestion(db, request)
+
+
+@router.post("/intake/triage", response_model=AiExecuteResponse[IntakeTriageDto])
+def intake_triage(
+    request: AiExecuteRequest[IntakeTriageRequest],
+    db: Annotated[Session, Depends(get_db_session)],
+    runtime: Annotated[ServiceRuntime, Depends(get_service_runtime)],
+) -> AiExecuteResponse[IntakeTriageDto]:
+    submission_id = _required_payload_id(request.payload.submission_id, "submissionId")
+    return runtime.workflow_service.execute_intake_triage(db, request, submission_id)
+
+
+@router.post("/intake/forms/draft", response_model=AiExecuteResponse[IntakeFormDraftDto])
+def intake_form_draft(
+    request: AiExecuteRequest[IntakeFormDraftRequest],
+    db: Annotated[Session, Depends(get_db_session)],
+    runtime: Annotated[ServiceRuntime, Depends(get_service_runtime)],
+) -> AiExecuteResponse[IntakeFormDraftDto]:
+    return runtime.workflow_service.execute_intake_form_draft(db, request)
 
 
 @router.post("/events/index-sync", status_code=status.HTTP_202_ACCEPTED)

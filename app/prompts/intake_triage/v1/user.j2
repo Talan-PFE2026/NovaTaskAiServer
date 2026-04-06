@@ -1,4 +1,14 @@
 Submission context:
 {{ submission_context }}
 
-Infer a good issue title, description, type, priority, labels, optional epic, optional assignee, and explain the reasoning.
+Triage this intake submission. Provide:
+- headline: one-line summary of the request
+- summary: 2-3 sentence overview
+- confidence_score: 0.0-1.0 confidence in the triage
+- recommended_action: one of CREATE_ISSUE, REJECT, DUPLICATE, NEEDS_INFO
+- suggested_title, suggested_description, suggested_type, suggested_priority, suggested_label_names
+- suggested_epic_id and suggested_assignee_id if inferable from the submission context (use null otherwise)
+- missing_information: list of missing details needed to act
+- follow_up_questions: clarifying questions for the submitter
+- similar_items: empty list (similarity search not available in this context)
+- reasoning: explain the triage decision

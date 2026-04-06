@@ -16,6 +16,13 @@ FeatureName = Literal[
     "comment-summary",
     "discussion-summary",
     "semantic-search",
+    "assignment-suggest",
+    "intake-triage",
+    "intake-form-draft",
+    "sprint-summary",
+    "project-draft",
+    "project-copilot",
+    "issue-draft",
 ]
 ProviderName = Literal["ollama", "nvidia"]
 
@@ -395,10 +402,19 @@ class AssignmentCandidateDto(NovaTaskBaseModel):
     display_name: str
     score: Decimal
     reasoning: str
+    matched_skills: list[str] = Field(default_factory=list)
+    project_role: str | None = None
+    open_issue_count: int | None = None
+    active_sprint_issue_count: int | None = None
+    availability_label: str | None = None
 
 
 class AssignmentSuggestionResultDto(NovaTaskBaseModel):
     issue_id: str
+    headline: str | None = None
+    summary: str | None = None
+    recommended_user_id: str | None = None
+    required_skills: list[str] = Field(default_factory=list)
     suggestions: list[AssignmentCandidateDto] = Field(default_factory=list)
 
 
@@ -413,8 +429,43 @@ class SprintSummaryDto(NovaTaskBaseModel):
     next_actions: list[str] = Field(default_factory=list)
 
 
+class IntakeFormDraftFieldDto(NovaTaskBaseModel):
+    field_key: str
+    label: str
+    type: str
+    required: bool | None = None
+    placeholder: str | None = None
+    help_text: str | None = None
+    options: list[str] = Field(default_factory=list)
+
+
+class IntakeFormDraftRuleDto(NovaTaskBaseModel):
+    field_key: str
+    match_value: str | None = None
+    assignee_id: str | None = None
+    assignee_display_name: str | None = None
+    reasoning: str | None = None
+
+
+class IntakeFormDraftDto(NovaTaskBaseModel):
+    name: str
+    description: str | None = None
+    title_field_key: str | None = None
+    fields: list[IntakeFormDraftFieldDto] = Field(default_factory=list)
+    assignment_rules: list[IntakeFormDraftRuleDto] = Field(default_factory=list)
+    rationale: str | None = None
+
+
+class IntakeFormDraftRequest(NovaTaskBaseModel):
+    prompt: str
+
+
 class IntakeTriageDto(NovaTaskBaseModel):
     submission_id: str
+    headline: str | None = None
+    summary: str | None = None
+    confidence_score: float | None = None
+    recommended_action: str | None = None
     suggested_title: str
     suggested_description: str
     suggested_priority: str
@@ -422,6 +473,9 @@ class IntakeTriageDto(NovaTaskBaseModel):
     suggested_label_names: list[str] = Field(default_factory=list)
     suggested_epic_id: str | None = None
     suggested_assignee_id: str | None = None
+    missing_information: list[str] = Field(default_factory=list)
+    follow_up_questions: list[str] = Field(default_factory=list)
+    similar_items: list[Any] = Field(default_factory=list)
     reasoning: str
 
 

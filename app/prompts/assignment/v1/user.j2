@@ -1,7 +1,9 @@
 Issue context:
 {{ issue_context }}
 
-Candidate shortlist:
+Candidate shortlist (includes workload and skills data):
 {{ candidate_suggestions }}
 
-Keep the same issue id. Re-rank the shortlist if needed, preserve scores on a 0 to 1+ scale, and explain each recommendation briefly.
+Re-rank the shortlist if needed. For each candidate preserve user_id, display_name, project_role, open_issue_count, active_sprint_issue_count, and availability_label from the input. Set score on a 0-1+ scale, list matched_skills from the issue context, and write a brief reasoning.
+Also set: headline (one-line recommendation), summary (2-3 sentence explanation), recommended_user_id (top pick's user_id), required_skills (skills this issue demands).
+Keep the same issue_id.
