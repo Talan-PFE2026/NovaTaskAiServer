@@ -4,6 +4,7 @@ import json
 import logging
 
 from confluent_kafka import Consumer
+from confluent_kafka.admin import AdminClient, NewTopic
 
 from app.core.config import get_settings
 from app.schemas.contracts import AiIndexSyncEventDto
@@ -14,10 +15,21 @@ from app.tasks.indexing import (
 
 logger = logging.getLogger(__name__)
 
+
+def _ensure_topic(bootstrap_servers: str, topic: str) -> None:
+    admin = AdminClient({"bootstrap.servers": bootstrap_servers})
+    existing = admin.list_topics(timeout=10).topics
+    if topic not in existing:
+        futures = admin.create_topics([NewTopic(topic, num_partitions=1, replication_factor=1)])
+        futures[topic].result()
+        logger.info("Created Kafka topic %s", topic)
+
+
 class DomainEventConsumer:
     def __init__(self) -> None:
         settings = get_settings()
         self.settings = settings
+        _ensure_topic(settings.kafka_bootstrap_servers, settings.kafka_topic_domain_events)
         self.consumer = Consumer(
             {
                 "bootstrap.servers": settings.kafka_bootstrap_servers,
