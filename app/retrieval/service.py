@@ -18,6 +18,13 @@ from app.llm.base import EmbeddingOptions, EmbeddingModel
 from app.schemas.contracts import SemanticSearchResultDto
 
 
+def _as_utc(dt: datetime) -> datetime:
+    """Return dt as a UTC-aware datetime, treating naive datetimes as UTC."""
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=UTC)
+    return dt.astimezone(UTC)
+
+
 @dataclass(slots=True)
 class IndexDocumentInput:
     project_id: str
@@ -120,7 +127,7 @@ class RetrievalService:
             if (
                 existing.source_updated_at
                 and document_input.source_updated_at
-                and existing.source_updated_at > document_input.source_updated_at
+                and _as_utc(existing.source_updated_at) > _as_utc(document_input.source_updated_at)
             ):
                 return existing.id
             existing.title = document_input.title
