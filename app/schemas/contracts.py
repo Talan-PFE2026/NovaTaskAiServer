@@ -137,6 +137,7 @@ class ChatConversationTurnDto(NovaTaskBaseModel):
 class ChatRespondRequest(NovaTaskBaseModel):
     message: str
     conversation: list[ChatConversationTurnDto] = Field(default_factory=list)
+    attachments: list[PlannerAttachmentDto] = Field(default_factory=list)
     current_draft: BacklogPlanDraftDto | None = None
     mode: Literal["ASK", "AGENT"] = "AGENT"
     intent: Literal[
@@ -749,7 +750,7 @@ class AiAttachmentDownloadDto(NovaTaskBaseModel):
 
     attachment_id: str
     project_id: str
-    issue_id: str
+    issue_id: str | None = None
     filename: str
     mime_type: str | None = None
     download_url: str

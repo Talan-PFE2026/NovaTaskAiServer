@@ -11,7 +11,7 @@ from app.retrieval.service import IndexDocumentInput
 from app.runtime import get_runtime
 from app.schemas.contracts import IndexDocumentDto
 
-SUPPORTED_INDEX_ENTITY_TYPES = {"ISSUE", "COMMENT"}
+SUPPORTED_INDEX_ENTITY_TYPES = {"ISSUE", "COMMENT", "ATTACHMENT"}
 REINDEX_JOB_TYPE = "FULL_PROJECT"
 REINDEX_POLL_INTERVAL_SECONDS = 5.0
 
@@ -55,6 +55,10 @@ def _entity_source_url(
     if entity_type == "COMMENT":
         issue_id = parent_entity_id or entity_id
         return f"/projects/{project_id}/backlog?issueId={issue_id}"
+    if entity_type == "ATTACHMENT":
+        if parent_entity_id:
+            return f"/projects/{project_id}/backlog?issueId={parent_entity_id}"
+        return f"/projects/{project_id}/planner"
     return f"/projects/{project_id}/search"
 
 
@@ -220,7 +224,7 @@ def _process_next_reindex_job(runtime) -> bool:
 def _run_reindex_job(runtime, db, project_id: str) -> None:
     runtime.retrieval_service.delete_project_documents(db, project_id)
     db.flush()
-    for entity_type in ("ISSUE", "COMMENT"):
+    for entity_type in ("ISSUE", "COMMENT", "ATTACHMENT"):
         page_number = 0
         while True:
             page = runtime.internal_client.export_index_documents(
@@ -255,6 +259,24 @@ def _index_document_from_contract(
 
     metadata = dict(document.metadata or {})
     body = document.body or ""
+    attachment_id: str | None = None
+    if document.entity_type == "ATTACHMENT":
+        attachment_id = str(metadata.get("attachmentId") or document.entity_id)
+        if attachment_id:
+            try:
+                downloaded_text, attachment_meta = runtime.retrieval_service.download_attachment_text(
+                    runtime.internal_client,
+                    request_id,
+                    attachment_id,
+                )
+                if downloaded_text:
+                    body = downloaded_text
+                metadata.update({
+                    "attachmentDownload": attachment_meta,
+                })
+            except Exception as exc:
+                metadata.update({"attachmentExtractionError": str(exc)})
+
     runtime.retrieval_service.index_document(
         db,
         request_id,
@@ -265,6 +287,7 @@ def _index_document_from_contract(
             parent_entity_id=document.parent_entity_id,
             title=document.title,
             body=body,
+            attachment_id=attachment_id,
             source_updated_at=document.source_updated_at or fallback_source_updated_at or datetime.now(UTC),
             source_url=document.source_url or _entity_source_url(
                 document.project_id,

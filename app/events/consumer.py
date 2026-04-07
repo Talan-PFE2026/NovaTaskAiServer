@@ -66,7 +66,7 @@ def dispatch_domain_event(event: AiIndexSyncEventDto) -> None:
             source_updated_at=event.source_updated_at.isoformat() if event.source_updated_at else None,
         )
         return
-    if event.entity_type in {"ISSUE", "COMMENT"}:
+    if event.entity_type in {"ISSUE", "COMMENT", "ATTACHMENT"}:
         upsert_document(
             project_id=event.project_id,
             entity_type=event.entity_type,

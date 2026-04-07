@@ -2035,10 +2035,13 @@ class WorkflowService:
         )
 
     def _compact_chat_payload(self, payload: ChatRespondRequest) -> ChatRespondRequest:
+        compact_attachments = self._compact_planner_attachments(payload.attachments)
+        compact_message = self._trim_text(payload.message, MAX_COPILOT_MESSAGE_CHARS) or ""
         return payload.model_copy(
             update={
-                "message": self._trim_text(payload.message, MAX_COPILOT_MESSAGE_CHARS) or "",
+                "message": self._message_from_plan_prompt(compact_message, compact_attachments),
                 "conversation": self._compact_chat_conversation(payload.conversation),
+                "attachments": compact_attachments,
                 "current_draft": self._compact_backlog_plan_draft(payload.current_draft),
             },
         )

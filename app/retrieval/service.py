@@ -230,6 +230,7 @@ class RetrievalService:
         entity_rank = {
             "ISSUE": 0.03,
             "COMMENT": 0.0,
+            "ATTACHMENT": 0.01,
         }
         query_embedding = self.embedding_model.embed_texts(
             [query],
@@ -242,7 +243,7 @@ class RetrievalService:
             .where(
                 DocumentChunk.project_id == project_id,
                 Document.deleted_at.is_(None),
-                DocumentChunk.entity_type.in_(("ISSUE", "COMMENT")),
+                DocumentChunk.entity_type.in_(("ISSUE", "COMMENT", "ATTACHMENT")),
             )
             .order_by(distance_expr)
             .limit(max(limit * 8, limit)),
@@ -280,7 +281,11 @@ class RetrievalService:
                 }
                 deduped[key] = bucket
             bucket["score"] = max(bucket["score"], Decimal(str(max(0.0, min(score, 1.0)))))
-            evidence_prefix = "Comment evidence" if chunk.entity_type == "COMMENT" else "Task details"
+            evidence_prefix = "Task details"
+            if chunk.entity_type == "COMMENT":
+                evidence_prefix = "Comment evidence"
+            elif chunk.entity_type == "ATTACHMENT":
+                evidence_prefix = "Attachment evidence"
             evidence = f"{evidence_prefix}: {chunk.content[:220].strip()}"
             evidence_parts = bucket["evidence_parts"]
             if evidence not in evidence_parts:
