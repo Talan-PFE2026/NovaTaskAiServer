@@ -1,8 +1,9 @@
 from __future__ import annotations
 
 from functools import lru_cache
+import json
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 from pydantic import Field, computed_field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -62,6 +63,7 @@ class Settings(BaseSettings):
     provider_request_timeout_seconds: float = Field(default=120.0, alias="PROVIDER_REQUEST_TIMEOUT_SECONDS")
     auto_create_schema: bool = Field(default=False, alias="AUTO_CREATE_SCHEMA")
     validate_provider_models_on_startup: bool = Field(default=False, alias="VALIDATE_PROVIDER_MODELS_ON_STARTUP")
+    feature_chat_providers_json: str | None = Field(default=None, alias="FEATURE_CHAT_PROVIDERS_JSON")
 
     @model_validator(mode="after")
     def apply_local_connection_defaults(self) -> "Settings":
@@ -91,6 +93,40 @@ class Settings(BaseSettings):
     @property
     def trusted_caller_api_key(self) -> str:
         return self.novatask_inbound_api_key or self.novatask_internal_api_key
+
+    @computed_field
+    @property
+    def feature_chat_provider_overrides(self) -> dict[str, dict[str, Any]]:
+        raw = (self.feature_chat_providers_json or "").strip()
+        if not raw:
+            return {}
+        try:
+            parsed = json.loads(raw)
+        except json.JSONDecodeError as exc:
+            raise ValueError("FEATURE_CHAT_PROVIDERS_JSON must be valid JSON.") from exc
+        if not isinstance(parsed, dict):
+            raise ValueError("FEATURE_CHAT_PROVIDERS_JSON must deserialize into an object.")
+
+        normalized: dict[str, dict[str, Any]] = {}
+        for feature, config in parsed.items():
+            if not isinstance(feature, str) or not feature.strip():
+                raise ValueError("FEATURE_CHAT_PROVIDERS_JSON keys must be non-empty feature names.")
+
+            if isinstance(config, str):
+                config = {"provider": config}
+            if not isinstance(config, dict):
+                raise ValueError(f"Feature override for '{feature}' must be an object or provider string.")
+
+            provider = config.get("provider") or config.get("provider_name")
+            if provider not in {"ollama", "nvidia"}:
+                raise ValueError(f"Feature override for '{feature}' must use provider 'ollama' or 'nvidia'.")
+
+            normalized[feature] = {
+                "provider": provider,
+                "fast_model": config.get("fast_model") or config.get("fastModel"),
+                "reasoning_model": config.get("reasoning_model") or config.get("reasoningModel"),
+            }
+        return normalized
 
 
 @lru_cache(maxsize=1)

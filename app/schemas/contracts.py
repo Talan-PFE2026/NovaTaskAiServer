@@ -4,7 +4,7 @@ from datetime import datetime
 from decimal import Decimal
 from typing import Any, Generic, Literal, TypeVar
 
-from pydantic import AliasChoices, ConfigDict, Field, model_validator
+from pydantic import AliasChoices, ConfigDict, Field, field_validator, model_validator
 
 from app.schemas.base import NovaTaskBaseModel
 
@@ -408,6 +408,11 @@ class AssignmentCandidateDto(NovaTaskBaseModel):
     open_issue_count: int | None = None
     active_sprint_issue_count: int | None = None
     availability_label: str | None = None
+
+    @field_validator("score")
+    @classmethod
+    def clamp_score(cls, value: Decimal) -> Decimal:
+        return max(Decimal("0"), min(Decimal("100"), value))
 
 
 class AssignmentSuggestionResultDto(NovaTaskBaseModel):

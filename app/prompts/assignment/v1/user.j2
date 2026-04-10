@@ -4,6 +4,18 @@ Issue context:
 Candidate shortlist (includes workload and skills data):
 {{ candidate_suggestions }}
 
-Re-rank the shortlist if needed. For each candidate preserve user_id, display_name, project_role, open_issue_count, active_sprint_issue_count, and availability_label from the input. Set score on a 0-1+ scale, list matched_skills from the issue context, and write a brief reasoning.
-Also set: headline (one-line recommendation), summary (2-3 sentence explanation), recommended_user_id (top pick's user_id), required_skills (skills this issue demands).
+Re-rank the shortlist if needed.
+For each candidate:
+- preserve user_id, display_name, project_role, open_issue_count, active_sprint_issue_count, and availability_label from the input
+- set score as a percentage from 0 to 100
+- list matched_skills from the issue context
+- write reasoning as a strong 2-4 sentence explanation of why this person is recommended or why they rank lower, explicitly referencing skill fit, current availability, and project role fit
+
+Also set:
+- headline: one-line recommendation
+- summary: 2-3 sentence manager-friendly explanation
+- recommended_user_id: the top pick's user_id
+- required_skills: the main skills this issue demands
+
+Keep scores realistic, easy to compare, and easy to explain to a project manager.
 Keep the same issue_id.

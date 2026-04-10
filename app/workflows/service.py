@@ -77,6 +77,17 @@ MAX_PLANNER_EPIC_DESCRIPTION_CHARS = 240
 MAX_PLANNER_ITEM_DESCRIPTION_CHARS = 320
 MAX_PLANNER_BACKLOG_ITEMS = 18
 MAX_PLANNER_EPICS = 6
+MAX_INTAKE_FORM_PROMPT_CHARS = 900
+MAX_INTAKE_FORM_PROJECT_DESCRIPTION_CHARS = 320
+MAX_INTAKE_FORM_MEMBER_SKILLS = 6
+MAX_INTAKE_SUBMISSION_FORM_DESCRIPTION_CHARS = 260
+MAX_INTAKE_SUBMISSION_ANSWER_QUESTION_CHARS = 90
+MAX_INTAKE_SUBMISSION_ANSWER_CHARS = 260
+MAX_INTAKE_SUBMISSION_ANSWERS = 10
+MAX_INTAKE_RULES = 6
+ASSIGNMENT_SKILL_WEIGHT = 0.7
+ASSIGNMENT_AVAILABILITY_WEIGHT = 0.2
+ASSIGNMENT_ROLE_WEIGHT = 0.1
 
 
 @dataclass(slots=True)
@@ -482,7 +493,9 @@ class WorkflowService:
         request: AiExecuteRequest[IntakeTriageRequest],
         submission_id: str,
     ) -> AiExecuteResponse[IntakeTriageDto]:
-        submission = self.internal_client.get_intake_submission(submission_id, request.request_id)
+        submission = self._compact_intake_submission_context(
+            self.internal_client.get_intake_submission(submission_id, request.request_id),
+        )
         return self._execute_structured(
             db,
             request,
@@ -491,8 +504,9 @@ class WorkflowService:
                 feature="intake-triage",
                 prompt_feature="intake_triage",
                 prompt_version="v1",
-                model_tier="reasoning",
+                model_tier="fast",
                 entity_type="INTAKE_SUBMISSION",
+                max_output_tokens=700,
             ),
             prompt_context={"submission_context": submission.as_dict()},
             entity_id=submission_id,
@@ -507,6 +521,7 @@ class WorkflowService:
         project_id = self._require_project_id(request)
         snapshot = self.internal_client.get_project_snapshot(project_id, request.request_id)
         members = self.internal_client.get_project_members(project_id, request.request_id)
+        compact_prompt = self._trim_text(request.payload.prompt, MAX_INTAKE_FORM_PROMPT_CHARS) or ""
         return self._execute_structured(
             db,
             request,
@@ -515,14 +530,18 @@ class WorkflowService:
                 feature="intake-form-draft",
                 prompt_feature="intake_form_draft",
                 prompt_version="v1",
-                model_tier="reasoning",
+                model_tier="fast",
                 entity_type="PROJECT",
+                max_output_tokens=900,
             ),
             prompt_context={
-                "prompt": request.payload.prompt,
+                "prompt": compact_prompt,
                 "project_name": snapshot.name,
-                "project_description": snapshot.description or "",
-                "members": [m.as_dict() for m in members.members],
+                "project_description": self._trim_text(
+                    snapshot.description,
+                    MAX_INTAKE_FORM_PROJECT_DESCRIPTION_CHARS,
+                ) or "",
+                "members": [self._compact_project_member(member).as_dict() for member in members.members],
             },
             entity_id=project_id,
         )
@@ -2257,6 +2276,58 @@ class WorkflowService:
             },
         )
 
+    def _compact_project_member(self, member: Any) -> Any:
+        skills = getattr(member, "skills", None)
+        compact_skills = skills[:MAX_INTAKE_FORM_MEMBER_SKILLS] if isinstance(skills, list) else skills
+        return member.model_copy(update={"skills": compact_skills})
+
+    def _compact_intake_submission_context(
+        self,
+        submission: Any,
+    ) -> Any:
+        compact_answers = []
+        for answer in submission.answers[:MAX_INTAKE_SUBMISSION_ANSWERS]:
+            compact_answers.append(
+                answer.model_copy(
+                    update={
+                        "question": self._trim_text(
+                            answer.question,
+                            MAX_INTAKE_SUBMISSION_ANSWER_QUESTION_CHARS,
+                        )
+                        or answer.question,
+                        "answer": self._trim_text(
+                            answer.answer,
+                            MAX_INTAKE_SUBMISSION_ANSWER_CHARS,
+                        )
+                        or answer.answer,
+                    },
+                ),
+            )
+
+        compact_rules = []
+        for rule in submission.assignment_rules[:MAX_INTAKE_RULES]:
+            compact_rules.append(
+                rule.model_copy(
+                    update={
+                        "name": self._trim_text(rule.name, 80) or rule.name,
+                        "description": self._trim_text(rule.description, 120),
+                    },
+                ),
+            )
+
+        return submission.model_copy(
+            update={
+                "form_description": self._trim_text(
+                    submission.form_description,
+                    MAX_INTAKE_SUBMISSION_FORM_DESCRIPTION_CHARS,
+                ),
+                "submitter_name": self._trim_text(submission.submitter_name, 80),
+                "submitter_email": self._trim_text(submission.submitter_email, 120),
+                "answers": compact_answers,
+                "assignment_rules": compact_rules,
+            },
+        )
+
     def _prioritize_planner_backlog_items(
         self,
         backlog_items: list[AiPlannerIssueLiteDto],
@@ -2284,35 +2355,121 @@ class WorkflowService:
         return normalized[:limit]
 
     def _rank_assignment_candidates(self, title: str, description: str | None, labels: list, members: list) -> list[AssignmentCandidateDto]:
-        issue_text = f"{title} {description or ''} {' '.join(label.name for label in labels)}".lower()
+        issue_text = self._normalize_assignment_text(
+            f"{title} {description or ''} {' '.join(label.name for label in labels)}",
+        )
         ranked: list[AssignmentCandidateDto] = []
         for member in members:
-            skill_hits = sum(1 for skill in member.skills if skill.lower() in issue_text)
-            workload_penalty = (member.open_issue_count * 0.35) + (member.active_sprint_issue_count * 0.65)
-            role_bonus = 0.5 if (member.project_role or "").upper() in {"OWNER", "ADMIN", "DEVELOPER"} else 0
-            score = max(0.1, round(skill_hits * 2.5 + role_bonus + 2.0 - workload_penalty, 3))
-            reasoning_parts = []
-            if skill_hits:
-                reasoning_parts.append(f"matched {skill_hits} skill hints from the issue text")
-            if workload_penalty < 2:
-                reasoning_parts.append("current workload looks manageable")
-            if role_bonus:
-                reasoning_parts.append("project role suggests ownership of delivery work")
             active = member.active_sprint_issue_count or 0
-            availability = "AVAILABLE" if active == 0 else ("PARTIALLY_AVAILABLE" if active <= 2 else "BUSY")
-            matched = [s for s in member.skills if s.lower() in issue_text]
+            open_issues = member.open_issue_count or 0
+            matched = self._matched_member_skills(issue_text, member.skills)
+            skill_score = self._assignment_skill_score(len(matched))
+            availability, availability_score = self._assignment_availability(open_issues, active)
+            role_score = self._assignment_role_score(member.project_role)
+            score = round(
+                (skill_score * ASSIGNMENT_SKILL_WEIGHT)
+                + (availability_score * ASSIGNMENT_AVAILABILITY_WEIGHT)
+                + (role_score * ASSIGNMENT_ROLE_WEIGHT),
+                1,
+            )
+            reasoning = self._assignment_reasoning(
+                matched_skills=matched,
+                availability_label=availability,
+                open_issue_count=open_issues,
+                active_sprint_issue_count=active,
+                project_role=member.project_role,
+            )
             ranked.append(
                 AssignmentCandidateDto(
                     user_id=member.user_id,
                     display_name=member.display_name,
                     score=Decimal(str(score)),
-                    reasoning=", ".join(reasoning_parts) or "balanced fallback candidate",
+                    reasoning=reasoning,
                     matched_skills=matched,
                     project_role=member.project_role,
-                    open_issue_count=member.open_issue_count,
-                    active_sprint_issue_count=member.active_sprint_issue_count,
+                    open_issue_count=open_issues,
+                    active_sprint_issue_count=active,
                     availability_label=availability,
                 ),
             )
         ranked.sort(key=lambda item: item.score, reverse=True)
         return ranked[:5]
+
+    def _normalize_assignment_text(self, value: str) -> str:
+        return re.sub(r"[^a-z0-9]+", " ", value.lower()).strip()
+
+    def _matched_member_skills(self, issue_text: str, skills: list[str]) -> list[str]:
+        matched: list[str] = []
+        for skill in skills:
+            normalized_skill = self._normalize_assignment_text(skill)
+            if not normalized_skill:
+                continue
+            if normalized_skill in issue_text:
+                matched.append(skill)
+                continue
+            tokens = [token for token in normalized_skill.split() if len(token) >= 3]
+            if tokens and all(token in issue_text for token in tokens):
+                matched.append(skill)
+        return matched
+
+    def _assignment_skill_score(self, matched_skill_count: int) -> float:
+        if matched_skill_count >= 3:
+            return 100.0
+        if matched_skill_count == 2:
+            return 82.0
+        if matched_skill_count == 1:
+            return 60.0
+        return 24.0
+
+    def _assignment_availability(self, open_issue_count: int, active_sprint_issue_count: int) -> tuple[str, float]:
+        if active_sprint_issue_count == 0 and open_issue_count <= 2:
+            return "LIGHT_LOAD", 95.0
+        if active_sprint_issue_count <= 2 and open_issue_count <= 5:
+            return "BALANCED", 72.0
+        return "BUSY", 38.0
+
+    def _assignment_role_score(self, project_role: str | None) -> float:
+        normalized_role = (project_role or "").upper()
+        if normalized_role == "CONTRIBUTOR":
+            return 100.0
+        if normalized_role == "OWNER":
+            return 90.0
+        if normalized_role == "MANAGER":
+            return 78.0
+        if normalized_role == "VIEWER":
+            return 20.0
+        return 55.0
+
+    def _assignment_reasoning(
+        self,
+        *,
+        matched_skills: list[str],
+        availability_label: str,
+        open_issue_count: int,
+        active_sprint_issue_count: int,
+        project_role: str | None,
+    ) -> str:
+        role_label = (project_role or "project member").replace("_", " ").title()
+        if matched_skills:
+            skill_sentence = "This person matches the task well through " + ", ".join(matched_skills[:3]) + "."
+        else:
+            skill_sentence = "This person is a fallback option because the issue text does not strongly match their listed skills."
+
+        if availability_label == "LIGHT_LOAD":
+            availability_sentence = (
+                f"They currently have a light delivery load with {open_issue_count} open issue(s) "
+                f"and {active_sprint_issue_count} active sprint item(s)."
+            )
+        elif availability_label == "BALANCED":
+            availability_sentence = (
+                f"They have a balanced workload with {open_issue_count} open issue(s) "
+                f"and {active_sprint_issue_count} active sprint item(s), so they can still take focused work."
+            )
+        else:
+            availability_sentence = (
+                f"They are already carrying a heavier load with {open_issue_count} open issue(s) "
+                f"and {active_sprint_issue_count} active sprint item(s), which lowers their fit."
+            )
+
+        role_sentence = f"Their current project role is {role_label}, which helps estimate delivery ownership for this task."
+        return " ".join((skill_sentence, availability_sentence, role_sentence))
