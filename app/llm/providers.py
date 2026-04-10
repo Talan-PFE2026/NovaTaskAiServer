@@ -6,7 +6,7 @@ from time import perf_counter
 
 import httpx
 
-from app.core.exceptions import provider_request_error
+from app.core.exceptions import provider_request_error, provider_response_error
 from app.core.config import Settings
 from app.llm.base import (
     ChatGenerationOptions,
@@ -91,8 +91,34 @@ class OllamaChatModel(ChatModel):
             response.status_code,
             duration_ms,
         )
-        data = response.json()
-        return _extract_chat_content(data)
+        try:
+            data = response.json()
+        except Exception as exc:
+            logger.exception(
+                "Chat response parsing failed provider=ollama model=%s request_id=%s",
+                options.model,
+                options.request_id,
+            )
+            raise provider_response_error(
+                exc,
+                provider_name="ollama",
+                model_name=options.model,
+                context="chat response body",
+            ) from exc
+        try:
+            return _extract_chat_content(data)
+        except Exception as exc:
+            logger.exception(
+                "Chat response payload validation failed provider=ollama model=%s request_id=%s",
+                options.model,
+                options.request_id,
+            )
+            raise provider_response_error(
+                exc,
+                provider_name="ollama",
+                model_name=options.model,
+                context="chat response payload",
+            ) from exc
 
 
 class NvidiaChatModel(ChatModel):
@@ -160,8 +186,34 @@ class NvidiaChatModel(ChatModel):
             response.status_code,
             duration_ms,
         )
-        data = response.json()
-        return _extract_chat_content(data)
+        try:
+            data = response.json()
+        except Exception as exc:
+            logger.exception(
+                "Chat response parsing failed provider=nvidia model=%s request_id=%s",
+                options.model,
+                options.request_id,
+            )
+            raise provider_response_error(
+                exc,
+                provider_name="nvidia",
+                model_name=options.model,
+                context="chat response body",
+            ) from exc
+        try:
+            return _extract_chat_content(data)
+        except Exception as exc:
+            logger.exception(
+                "Chat response payload validation failed provider=nvidia model=%s request_id=%s",
+                options.model,
+                options.request_id,
+            )
+            raise provider_response_error(
+                exc,
+                provider_name="nvidia",
+                model_name=options.model,
+                context="chat response payload",
+            ) from exc
 
 
 class OllamaEmbeddingModel(EmbeddingModel):
@@ -216,8 +268,34 @@ class OllamaEmbeddingModel(EmbeddingModel):
             response.status_code,
             duration_ms,
         )
-        data = response.json()
-        return data.get("embeddings") or [item["embedding"] for item in data["data"]]
+        try:
+            data = response.json()
+        except Exception as exc:
+            logger.exception(
+                "Embedding response parsing failed provider=ollama model=%s request_id=%s",
+                options.model,
+                options.request_id,
+            )
+            raise provider_response_error(
+                exc,
+                provider_name="ollama",
+                model_name=options.model,
+                context="embedding response body",
+            ) from exc
+        try:
+            return data.get("embeddings") or [item["embedding"] for item in data["data"]]
+        except Exception as exc:
+            logger.exception(
+                "Embedding response payload validation failed provider=ollama model=%s request_id=%s",
+                options.model,
+                options.request_id,
+            )
+            raise provider_response_error(
+                exc,
+                provider_name="ollama",
+                model_name=options.model,
+                context="embedding response payload",
+            ) from exc
 
 
 def _request_headers(request_id: str | None) -> dict[str, str]:

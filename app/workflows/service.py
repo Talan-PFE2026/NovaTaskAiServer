@@ -857,6 +857,8 @@ class WorkflowService:
             )
             return intent
         except ServiceError as exc:
+            if self._should_surface_provider_failure(exc):
+                raise
             logger.warning(
                 "Chat intent classification failed; defaulting to ANSWER request_id=%s detail=%s",
                 request.request_id,
@@ -914,6 +916,8 @@ class WorkflowService:
                 intent=intent,
             )
         except ServiceError as exc:
+            if self._should_surface_provider_failure(exc):
+                raise
             logger.warning(
                 "Chat proposal generation failed; falling back to ANSWER request_id=%s intent=%s detail=%s",
                 request.request_id,
@@ -1002,7 +1006,9 @@ class WorkflowService:
                 user_prompt=user_prompt,
             )
             return reply_obj.reply, resolved
-        except ServiceError:
+        except ServiceError as exc:
+            if self._should_surface_provider_failure(exc):
+                raise
             resolved = self.provider_registry.resolve_chat_model("chat-respond", "fast")
             return "I couldn't look that up right now. Try rephrasing or ask something more specific about the project.", resolved
 
@@ -1025,7 +1031,9 @@ class WorkflowService:
                 },
                 max_output_tokens=256,
             )
-        except ServiceError:
+        except ServiceError as exc:
+            if self._should_surface_provider_failure(exc):
+                raise
             resolved = self.provider_registry.resolve_chat_model("chat-respond", "fast")
             sprint = self._fallback_sprint_draft(request.payload.message, planner_context, request.payload.current_draft)
         return (
@@ -1056,7 +1064,9 @@ class WorkflowService:
                 },
                 max_output_tokens=512,
             )
-        except ServiceError:
+        except ServiceError as exc:
+            if self._should_surface_provider_failure(exc):
+                raise
             resolved = self.provider_registry.resolve_chat_model("chat-respond", "fast")
             epic = self._fallback_epic_draft(request.payload.message, planner_context, request.payload.current_draft)
         return (
@@ -1089,7 +1099,9 @@ class WorkflowService:
                 },
                 max_output_tokens=512,
             )
-        except ServiceError:
+        except ServiceError as exc:
+            if self._should_surface_provider_failure(exc):
+                raise
             resolved = self.provider_registry.resolve_chat_model("chat-respond", "fast")
             issues = BacklogPlanIssueListDto(issues=self._fallback_task_list(request.payload.message, target_epic))
         if target_epic:
@@ -1141,7 +1153,9 @@ class WorkflowService:
                 },
                 max_output_tokens=384,
             )
-        except ServiceError:
+        except ServiceError as exc:
+            if self._should_surface_provider_failure(exc):
+                raise
             resolved = self.provider_registry.resolve_chat_model("chat-respond", "fast")
             subtasks = BacklogPlanSubtaskListDto(subtasks=self._fallback_subtask_list(target_issue))
         updated_issue = target_issue.model_copy(update={"subtasks": subtasks.subtasks})
@@ -1195,7 +1209,9 @@ class WorkflowService:
                     },
                     max_output_tokens=256,
                 )
-            except ServiceError:
+            except ServiceError as exc:
+                if self._should_surface_provider_failure(exc):
+                    raise
                 resolved = self.provider_registry.resolve_chat_model("chat-respond", "fast")
                 sprint = self._fallback_sprint_draft(request.payload.message, planner_context, current_draft)
             return BacklogPlanDraftDto(
@@ -1221,7 +1237,9 @@ class WorkflowService:
                         },
                         max_output_tokens=512,
                     )
-                except ServiceError:
+                except ServiceError as exc:
+                    if self._should_surface_provider_failure(exc):
+                        raise
                     resolved = self.provider_registry.resolve_chat_model("chat-respond", "fast")
                     epic = self._fallback_epic_draft(request.payload.message, planner_context, current_draft)
                 return BacklogPlanDraftDto(
@@ -1248,7 +1266,9 @@ class WorkflowService:
                             },
                             max_output_tokens=384,
                         )
-                    except ServiceError:
+                    except ServiceError as exc:
+                        if self._should_surface_provider_failure(exc):
+                            raise
                         resolved = self.provider_registry.resolve_chat_model("chat-respond", "fast")
                         subtasks = BacklogPlanSubtaskListDto(subtasks=self._fallback_subtask_list(target_issue))
                     revised_issue = target_issue.model_copy(update={"subtasks": subtasks.subtasks})
@@ -1267,7 +1287,9 @@ class WorkflowService:
                             },
                             max_output_tokens=384,
                         )
-                    except ServiceError:
+                    except ServiceError as exc:
+                        if self._should_surface_provider_failure(exc):
+                            raise
                         resolved = self.provider_registry.resolve_chat_model("chat-respond", "fast")
                         revised_issue = self._fallback_issue_revision(request.payload.message, target_issue)
                 if target_epic:
@@ -1303,7 +1325,9 @@ class WorkflowService:
                 },
                 max_output_tokens=768,
             )
-        except ServiceError:
+        except ServiceError as exc:
+            if self._should_surface_provider_failure(exc):
+                raise
             resolved = self.provider_registry.resolve_chat_model("chat-respond", "fast")
             return self._fallback_full_plan(request.payload.message, planner_context, request.payload.current_draft), resolved
         expanded_epics: list[BacklogPlanEpicDraftDto] = []
@@ -1324,7 +1348,9 @@ class WorkflowService:
                     },
                     max_output_tokens=640,
                 )
-            except ServiceError:
+            except ServiceError as exc:
+                if self._should_surface_provider_failure(exc):
+                    raise
                 expanded = epic_seed.model_copy(update={"issues": self._fallback_task_list(epic_seed.title, epic_seed)})
             expanded_epics.append(expanded)
         return outline.model_copy(update={"epics": expanded_epics}), last_resolved
@@ -1359,6 +1385,9 @@ class WorkflowService:
             user_prompt=user_prompt,
         )
         return generated, resolved, prompt_version
+
+    def _should_surface_provider_failure(self, exc: ServiceError) -> bool:
+        return exc.error.startswith("provider_") and exc.error != "provider_schema_mismatch"
 
     def _fallback_sprint_draft(
         self,

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+import re
 
 import httpx
 
@@ -51,9 +52,14 @@ def provider_request_error(
         )
     if isinstance(exc, httpx.HTTPStatusError):
         response = exc.response
-        status_code = 503 if response.status_code == 404 else 502
-        error = "provider_model_not_found" if response.status_code == 404 else "provider_http_error"
+        status_code = 502
+        error = "provider_http_error"
         retryable = response.status_code >= 500
+        is_model_not_found = (
+            response.status_code == 404
+            and model_name is not None
+            and _looks_like_model_not_found_response(response)
+        )
         if response.status_code in {401, 403}:
             error = "provider_auth_error"
             retryable = False
@@ -63,13 +69,19 @@ def provider_request_error(
         elif response.status_code == 400:
             error = "provider_bad_request"
             retryable = False
+        elif is_model_not_found:
+            status_code = 503
+            error = "provider_model_not_found"
+            retryable = False
         detail = (
             f"{provider_label} returned HTTP {response.status_code}{model_suffix}. "
             f"{_response_excerpt(response)}"
         )
-        if response.status_code == 404 and model_name:
+        if is_model_not_found and model_name:
             if provider_name == "ollama":
                 detail += f" Pull the model first, for example: `ollama pull {model_name}`."
+        elif response.status_code == 404 and provider_name == "ollama":
+            detail += " The configured Ollama endpoint may be unavailable for this request."
         if response.status_code in {401, 403} and provider_name == "nvidia":
             detail += " Check that NVIDIA_API_KEY is set correctly."
         if response.status_code == 429 and provider_name == "nvidia":
@@ -96,6 +108,63 @@ def provider_request_error(
         error="provider_error",
         detail=f"Unexpected {provider_label} error: {exc}",
         service=provider_name,
+    )
+
+
+def provider_response_error(
+    exc: Exception,
+    *,
+    provider_name: str,
+    model_name: str | None = None,
+    context: str = "response payload",
+) -> ServiceError:
+    provider_label = provider_name.capitalize()
+    model_suffix = f" for model '{model_name}'" if model_name else ""
+    return ServiceError(
+        status_code=502,
+        error="provider_invalid_response",
+        detail=(
+            f"{provider_label} returned an invalid {context}{model_suffix}: {exc}. "
+            "Check provider health and model compatibility."
+        ),
+        retryable=True,
+        service=provider_name,
+    )
+
+
+def runtime_initialization_error(
+    exc: Exception,
+    *,
+    ollama_base_url: str | None = None,
+    timeout_seconds: float = 0,
+) -> ServiceError:
+    if isinstance(exc, ServiceError):
+        return exc
+
+    if isinstance(exc, (httpx.ConnectError, httpx.TimeoutException, httpx.HTTPStatusError, httpx.RequestError)):
+        return provider_request_error(
+            exc,
+            provider_name="ollama",
+            base_url=ollama_base_url or "configured OLLAMA_BASE_URL",
+            timeout_seconds=timeout_seconds,
+        )
+
+    message = str(exc)
+    if "Ollama startup validation failed" in message:
+        return ServiceError(
+            status_code=503,
+            error="provider_model_not_found",
+            detail=f"{message} Pull the missing model in Ollama and retry startup.",
+            retryable=False,
+            service="ollama",
+        )
+
+    return ServiceError(
+        status_code=503,
+        error="runtime_unavailable",
+        detail=f"AI service runtime initialization failed: {message}",
+        retryable=True,
+        service="runtime",
     )
 
 
@@ -173,3 +242,13 @@ def _response_excerpt(response: httpx.Response) -> str:
     if len(normalized) > 300:
         normalized = normalized[:297] + "..."
     return f"Response body: {normalized}"
+
+
+def _looks_like_model_not_found_response(response: httpx.Response) -> bool:
+    try:
+        text = response.text.lower()
+    except Exception:
+        return False
+    if not text:
+        return False
+    return bool(re.search(r"\bmodel\b.*\bnot found\b|\bnot found\b.*\bmodel\b", text))

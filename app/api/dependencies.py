@@ -7,18 +7,38 @@ from uuid import uuid4
 from fastapi import Header, HTTPException, Query, status
 from sqlalchemy.orm import Session
 
+from app.core.config import get_settings
+from app.core.exceptions import runtime_initialization_error
 from app.runtime import ServiceRuntime, get_runtime
 from app.schemas.contracts import AiActorDto
 
 logger = logging.getLogger(__name__)
 
 
+def _get_runtime_or_raise() -> ServiceRuntime:
+    try:
+        return get_runtime()
+    except Exception as exc:
+        try:
+            settings = get_settings()
+            ollama_base_url = settings.ollama_base_url
+            timeout_seconds = settings.provider_request_timeout_seconds
+        except Exception:
+            ollama_base_url = None
+            timeout_seconds = 0
+        raise runtime_initialization_error(
+            exc,
+            ollama_base_url=ollama_base_url,
+            timeout_seconds=timeout_seconds,
+        ) from exc
+
+
 def get_service_runtime() -> ServiceRuntime:
-    return get_runtime()
+    return _get_runtime_or_raise()
 
 
 def get_db_session() -> Generator[Session, None, None]:
-    runtime = get_runtime()
+    runtime = _get_runtime_or_raise()
     session = runtime.session_factory()
     try:
         yield session
@@ -35,7 +55,7 @@ def verify_internal_auth(
     x_internal_service_name: str = Header(alias="X-Internal-Service-Name"),
     x_internal_service_key: str = Header(alias="X-Internal-Service-Key"),
 ) -> None:
-    settings = get_runtime().settings
+    settings = _get_runtime_or_raise().settings
     if (
         x_internal_service_name != settings.trusted_caller_service_name
         or x_internal_service_key != settings.trusted_caller_api_key
