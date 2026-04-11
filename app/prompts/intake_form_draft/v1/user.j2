@@ -1,12 +1,17 @@
 Project: {{ project_name }}
 {% if project_description %}Description: {{ project_description }}{% endif %}
 
-Team members available for assignment rules:
+Team members available for context:
 {{ members }}
 
 User request: {{ prompt }}
 
-Design a practical intake form with relevant fields (TEXT, TEXTAREA, SELECT, CHECKBOX, DATE types).
+Design a strong intake form with 5 to 7 fields maximum.
+Allowed field types only: TEXT, TEXTAREA, DROPDOWN, DATE.
+Choose fields that help a manager convert the submission into a high-quality issue without asking too many follow-up questions.
+Include one concise title/summary field, one detailed context field, and useful fields for impact, urgency, acceptance/expected result, deadline, or affected area when relevant.
+Use DROPDOWN only when the choices are obvious and provide 2 to 6 options.
+Make labels professional, placeholders specific, and help_text useful for the submitter.
 Mark the primary title field with title_field_key.
-If team members are provided, suggest assignment rules mapping field values to likely assignees.
-Provide a rationale explaining the form design choices.
+Do not create assignment rules.
+In rationale, explain in 2 short sentences why these fields capture the request well and what risk they reduce.

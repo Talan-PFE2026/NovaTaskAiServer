@@ -26,6 +26,7 @@ class ChatGenerationOptions:
     temperature: float = 0.2
     max_tokens: int | None = None
     request_id: str | None = None
+    timeout_seconds: float | None = None
 
 
 @dataclass(slots=True)

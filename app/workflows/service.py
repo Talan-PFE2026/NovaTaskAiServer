@@ -43,6 +43,7 @@ from app.schemas.contracts import (
     DraftProjectRequest,
     FeatureName,
     IntakeFormDraftDto,
+    IntakeFormDraftFieldDto,
     IntakeFormDraftRequest,
     IntakeTriageDto,
     IntakeTriageRequest,
@@ -77,17 +78,245 @@ MAX_PLANNER_EPIC_DESCRIPTION_CHARS = 240
 MAX_PLANNER_ITEM_DESCRIPTION_CHARS = 320
 MAX_PLANNER_BACKLOG_ITEMS = 18
 MAX_PLANNER_EPICS = 6
-MAX_INTAKE_FORM_PROMPT_CHARS = 900
-MAX_INTAKE_FORM_PROJECT_DESCRIPTION_CHARS = 320
+MAX_INTAKE_FORM_PROMPT_CHARS = 1_200
+MAX_INTAKE_FORM_PROJECT_DESCRIPTION_CHARS = 520
 MAX_INTAKE_FORM_MEMBER_SKILLS = 6
-MAX_INTAKE_SUBMISSION_FORM_DESCRIPTION_CHARS = 260
-MAX_INTAKE_SUBMISSION_ANSWER_QUESTION_CHARS = 90
-MAX_INTAKE_SUBMISSION_ANSWER_CHARS = 260
+MAX_INTAKE_FORM_MEMBERS = 10
+MAX_INTAKE_SUBMISSION_FORM_DESCRIPTION_CHARS = 420
+MAX_INTAKE_SUBMISSION_ANSWER_QUESTION_CHARS = 120
+MAX_INTAKE_SUBMISSION_ANSWER_CHARS = 320
 MAX_INTAKE_SUBMISSION_ANSWERS = 10
 MAX_INTAKE_RULES = 6
-ASSIGNMENT_SKILL_WEIGHT = 0.7
-ASSIGNMENT_AVAILABILITY_WEIGHT = 0.2
-ASSIGNMENT_ROLE_WEIGHT = 0.1
+INTAKE_FORM_PROVIDER_TIMEOUT_SECONDS = 55.0
+INTAKE_TRIAGE_PROVIDER_TIMEOUT_SECONDS = 45.0
+ASSIGNMENT_PROVIDER_TIMEOUT_SECONDS = 28.0
+MAX_ASSIGNMENT_DESCRIPTION_CHARS = 700
+MAX_ASSIGNMENT_LABELS = 8
+MAX_ASSIGNMENT_CANDIDATES = 8
+ASSIGNMENT_SKILL_WEIGHT = 0.76
+ASSIGNMENT_AVAILABILITY_WEIGHT = 0.17
+ASSIGNMENT_ROLE_WEIGHT = 0.07
+ASSIGNMENT_KEYWORD_STOPWORDS = {
+    "about",
+    "after",
+    "also",
+    "and",
+    "are",
+    "bug",
+    "can",
+    "could",
+    "for",
+    "from",
+    "has",
+    "have",
+    "into",
+    "issue",
+    "must",
+    "need",
+    "needs",
+    "new",
+    "not",
+    "request",
+    "should",
+    "system",
+    "task",
+    "that",
+    "the",
+    "this",
+    "user",
+    "when",
+    "with",
+    "work",
+}
+ASSIGNMENT_DOMAIN_LEXICON = {
+    "frontend_ui": {
+        "label": "frontend/UI",
+        "issue_terms": {
+            "angular",
+            "browser",
+            "button",
+            "css",
+            "design",
+            "display",
+            "frontend",
+            "html",
+            "interface",
+            "layout",
+            "modal",
+            "page",
+            "responsive",
+            "screen",
+            "style",
+            "toast",
+            "ui",
+            "ux",
+        },
+        "skill_terms": {
+            "angular",
+            "css",
+            "frontend",
+            "html",
+            "javascript",
+            "tailwind",
+            "typescript",
+            "ui",
+            "ux",
+        },
+    },
+    "backend_api": {
+        "label": "backend/API",
+        "issue_terms": {
+            "404",
+            "500",
+            "api",
+            "backend",
+            "controller",
+            "endpoint",
+            "http",
+            "java",
+            "rest",
+            "server",
+            "service",
+            "spring",
+        },
+        "skill_terms": {
+            "api",
+            "backend",
+            "hibernate",
+            "java",
+            "jpa",
+            "microservice",
+            "rest",
+            "spring",
+            "spring boot",
+        },
+    },
+    "auth_security": {
+        "label": "authentication/security",
+        "issue_terms": {
+            "401",
+            "403",
+            "access",
+            "auth",
+            "authentication",
+            "authorization",
+            "credentials",
+            "jwt",
+            "login",
+            "oauth",
+            "permission",
+            "role",
+            "security",
+            "session",
+            "token",
+            "unauthorized",
+        },
+        "skill_terms": {
+            "auth",
+            "authentication",
+            "authorization",
+            "jwt",
+            "oauth",
+            "security",
+            "spring security",
+        },
+    },
+    "database": {
+        "label": "database/data",
+        "issue_terms": {
+            "data",
+            "database",
+            "db",
+            "migration",
+            "postgres",
+            "postgresql",
+            "query",
+            "schema",
+            "sql",
+            "table",
+        },
+        "skill_terms": {
+            "database",
+            "db",
+            "hibernate",
+            "jpa",
+            "postgres",
+            "postgresql",
+            "sql",
+        },
+    },
+    "devops_infra": {
+        "label": "DevOps/infrastructure",
+        "issue_terms": {
+            "ci",
+            "deploy",
+            "deployment",
+            "docker",
+            "env",
+            "infrastructure",
+            "kafka",
+            "pipeline",
+            "redis",
+            "server",
+            "uvicorn",
+        },
+        "skill_terms": {
+            "ci",
+            "devops",
+            "docker",
+            "infrastructure",
+            "kafka",
+            "redis",
+        },
+    },
+    "qa_testing": {
+        "label": "QA/testing",
+        "issue_terms": {
+            "bug",
+            "coverage",
+            "e2e",
+            "failing",
+            "qa",
+            "regression",
+            "test",
+            "testing",
+            "validation",
+        },
+        "skill_terms": {
+            "e2e",
+            "junit",
+            "qa",
+            "selenium",
+            "test",
+            "testing",
+            "vitest",
+        },
+    },
+    "ai_ml": {
+        "label": "AI/LLM",
+        "issue_terms": {
+            "ai",
+            "deepseek",
+            "embedding",
+            "llm",
+            "model",
+            "nvidia",
+            "ollama",
+            "prompt",
+            "recommendation",
+        },
+        "skill_terms": {
+            "ai",
+            "deepseek",
+            "embedding",
+            "llm",
+            "machine learning",
+            "nvidia",
+            "ollama",
+            "prompt",
+        },
+    },
+}
 
 
 @dataclass(slots=True)
@@ -99,6 +328,7 @@ class FeaturePlan:
     entity_type: str
     fallback_model_tiers: tuple[str, ...] = ()
     max_output_tokens: int | None = None
+    provider_timeout_seconds: float | None = None
 
 
 @dataclass(slots=True)
@@ -437,25 +667,40 @@ class WorkflowService:
             request.request_id,
         )
         members = self.internal_client.get_project_members(project_id, request.request_id)
-        ranked = self._rank_assignment_candidates(issue.title, issue.description, issue.labels, members.members)
-        return self._execute_structured(
-            db,
-            request,
-            response_model=AssignmentSuggestionResultDto,
-            plan=FeaturePlan(
-                feature="assignment-suggest",
-                prompt_feature="assignment",
-                prompt_version="v1",
-                model_tier="reasoning",
-                entity_type="ISSUE",
-            ),
-            prompt_context={
-                "issue_context": issue.as_dict(),
-                "candidate_suggestions": [candidate.as_dict() for candidate in ranked],
-            },
-            entity_id=request.payload.issue_id,
-            result_transform=lambda model: model.model_copy(update={"issue_id": request.payload.issue_id}),
-        )
+        issue_profile = self._assignment_issue_profile(issue.title, issue.description, issue.labels)
+        ranked = self._rank_assignment_candidates(issue_profile, members.members)
+        try:
+            return self._execute_structured(
+                db,
+                request,
+                response_model=AssignmentSuggestionResultDto,
+                plan=FeaturePlan(
+                    feature="assignment-suggest",
+                    prompt_feature="assignment",
+                    prompt_version="v1",
+                    model_tier="reasoning",
+                    fallback_model_tiers=("fast",),
+                    entity_type="ISSUE",
+                    max_output_tokens=1_000,
+                    provider_timeout_seconds=ASSIGNMENT_PROVIDER_TIMEOUT_SECONDS,
+                ),
+                prompt_context={
+                    "issue_context": self._compact_assignment_issue_context(issue, issue_profile),
+                    "candidate_suggestions": [candidate.as_dict() for candidate in ranked],
+                },
+                entity_id=request.payload.issue_id,
+                result_transform=lambda model: model.model_copy(update={"issue_id": request.payload.issue_id}),
+            )
+        except ServiceError as exc:
+            if not exc.retryable and exc.status_code not in {502, 503, 504}:
+                raise
+            logger.warning(
+                "Assignment AI provider failed; returning deterministic shortlist feature=%s request_id=%s detail=%s",
+                "assignment-suggest",
+                request.request_id,
+                exc.detail,
+            )
+            return self._assignment_fallback_response(db, request, issue, ranked, exc)
 
     def execute_sprint_summary(
         self,
@@ -504,9 +749,11 @@ class WorkflowService:
                 feature="intake-triage",
                 prompt_feature="intake_triage",
                 prompt_version="v1",
-                model_tier="fast",
+                model_tier="reasoning",
+                fallback_model_tiers=("fast",),
                 entity_type="INTAKE_SUBMISSION",
-                max_output_tokens=700,
+                max_output_tokens=850,
+                provider_timeout_seconds=INTAKE_TRIAGE_PROVIDER_TIMEOUT_SECONDS,
             ),
             prompt_context={"submission_context": submission.as_dict()},
             entity_id=submission_id,
@@ -530,9 +777,11 @@ class WorkflowService:
                 feature="intake-form-draft",
                 prompt_feature="intake_form_draft",
                 prompt_version="v1",
-                model_tier="fast",
+                model_tier="reasoning",
+                fallback_model_tiers=("fast",),
                 entity_type="PROJECT",
-                max_output_tokens=900,
+                max_output_tokens=1_100,
+                provider_timeout_seconds=INTAKE_FORM_PROVIDER_TIMEOUT_SECONDS,
             ),
             prompt_context={
                 "prompt": compact_prompt,
@@ -541,9 +790,10 @@ class WorkflowService:
                     snapshot.description,
                     MAX_INTAKE_FORM_PROJECT_DESCRIPTION_CHARS,
                 ) or "",
-                "members": [self._compact_project_member(member).as_dict() for member in members.members],
+                "members": [self._compact_project_member(member).as_dict() for member in members.members[:MAX_INTAKE_FORM_MEMBERS]],
             },
             entity_id=project_id,
+            result_transform=self._finalize_intake_form_draft,
         )
 
     def execute_issue_summary(
@@ -795,6 +1045,7 @@ class WorkflowService:
                         request_id=request.request_id,
                         temperature=0.0,
                         max_tokens=plan.max_output_tokens,
+                        timeout_seconds=plan.provider_timeout_seconds,
                     ),
                     repair_model=repair_resolved.model if repair_resolved else None,
                     repair_options=(
@@ -803,6 +1054,7 @@ class WorkflowService:
                             request_id=request.request_id,
                             temperature=0.0,
                             max_tokens=plan.max_output_tokens,
+                            timeout_seconds=plan.provider_timeout_seconds,
                         )
                         if repair_resolved
                         else None
@@ -2281,6 +2533,247 @@ class WorkflowService:
         compact_skills = skills[:MAX_INTAKE_FORM_MEMBER_SKILLS] if isinstance(skills, list) else skills
         return member.model_copy(update={"skills": compact_skills})
 
+    def _compact_assignment_issue_context(self, issue: Any, issue_profile: dict[str, Any]) -> dict[str, Any]:
+        labels = getattr(issue, "labels", []) or []
+        return {
+            "issueId": issue.issue_id,
+            "title": issue.title,
+            "description": self._trim_text(issue.description, MAX_ASSIGNMENT_DESCRIPTION_CHARS),
+            "status": issue.status,
+            "priority": issue.priority,
+            "type": issue.type,
+            "assigneeId": issue.assignee_id,
+            "labels": [
+                label.as_dict() if hasattr(label, "as_dict") else label
+                for label in labels[:MAX_ASSIGNMENT_LABELS]
+            ],
+            "detected_keywords": issue_profile["keywords"],
+            "detected_required_domains": [
+                self._assignment_domain_label(domain)
+                for domain in issue_profile["required_domains"]
+            ],
+            "detected_domain_signals": {
+                self._assignment_domain_label(domain): terms
+                for domain, terms in issue_profile["domain_signals"].items()
+            },
+        }
+
+    def _assignment_fallback_response(
+        self,
+        db: Session,
+        request: AiExecuteRequest[Any],
+        issue: Any,
+        ranked: list[AssignmentCandidateDto],
+        error: ServiceError,
+    ) -> AiExecuteResponse[AssignmentSuggestionResultDto]:
+        result = self._build_assignment_fallback_result(request.payload.issue_id, issue, ranked)
+        run = AIRun(
+            feature="assignment-suggest",
+            project_id=request.project_id,
+            actor_id=request.actor.user_id,
+            status="READY",
+            provider="nvidia",
+            model="deterministic-assignment-fallback",
+            prompt_version="v1",
+            completed_at=datetime.now(UTC),
+        )
+        db.add(run)
+        db.flush()
+        suggestion_id = str(uuid4())
+        db.add(
+            AISuggestion(
+                id=suggestion_id,
+                run_id=run.id,
+                feature="assignment-suggest",
+                project_id=request.project_id,
+                entity_type="ISSUE",
+                entity_id=request.payload.issue_id,
+                result_json=result.model_dump(by_alias=True, mode="json"),
+            ),
+        )
+        db.flush()
+        return AiExecuteResponse[AssignmentSuggestionResultDto](
+            suggestion_id=suggestion_id,
+            feature="assignment-suggest",
+            status="READY",
+            provider="nvidia",
+            model="deterministic-assignment-fallback",
+            prompt_version="v1",
+            warnings=[
+                "The online AI provider did not answer in time, so NovaTask returned the deterministic skill/workload shortlist.",
+                error.detail,
+            ],
+            result=result,
+        )
+
+    def _build_assignment_fallback_result(
+        self,
+        issue_id: str,
+        issue: Any,
+        ranked: list[AssignmentCandidateDto],
+    ) -> AssignmentSuggestionResultDto:
+        top = ranked[0] if ranked else None
+        required_skills = self._assignment_required_skills(issue, ranked)
+        return AssignmentSuggestionResultDto(
+            issue_id=issue_id,
+            headline=(
+                f"{top.display_name} is the strongest assignment match."
+                if top
+                else "No assignment candidate could be ranked."
+            ),
+            summary=(
+                "NovaTask compared each member's skill overlap, current delivery load, and project role fit. "
+                "The top recommendation is the strongest balance between relevant context, available capacity, and ownership readiness for this specific issue."
+            ),
+            recommended_user_id=top.user_id if top else None,
+            required_skills=required_skills,
+            suggestions=ranked,
+        )
+
+    def _assignment_required_skills(self, issue: Any, ranked: list[AssignmentCandidateDto]) -> list[str]:
+        seen: set[str] = set()
+        required: list[str] = []
+        for candidate in ranked:
+            for skill in candidate.matched_skills:
+                key = skill.strip().lower()
+                if not key or key in seen:
+                    continue
+                seen.add(key)
+                required.append(skill)
+                if len(required) >= 6:
+                    return required
+        profile = self._assignment_issue_profile(issue.title, issue.description, getattr(issue, "labels", []) or [])
+        for domain in profile["required_domains"]:
+            name = self._assignment_domain_label(domain)
+            key = name.strip().lower()
+            if key and key not in seen:
+                seen.add(key)
+                required.append(name)
+            if len(required) >= 6:
+                return required
+        for label in getattr(issue, "labels", []) or []:
+            name = self._assignment_label_name(label)
+            key = (name or "").strip().lower()
+            if key and key not in seen:
+                seen.add(key)
+                required.append(name)
+            if len(required) >= 6:
+                break
+        return required
+
+    def _finalize_intake_form_draft(self, draft: IntakeFormDraftDto) -> IntakeFormDraftDto:
+        fields: list[IntakeFormDraftFieldDto] = []
+        used_keys: set[str] = set()
+        for index, field in enumerate(draft.fields[:6]):
+            field_key = self._unique_intake_field_key(
+                self._slugify_key(field.field_key or field.label or f"field-{index + 1}"),
+                used_keys,
+                index,
+            )
+            field_type = self._normalize_intake_field_type(field.type)
+            options = self._clean_intake_options(field.options if field_type == "DROPDOWN" else [])
+            fields.append(
+                field.model_copy(
+                    update={
+                        "field_key": field_key,
+                        "label": self._trim_text(field.label, 72) or f"Field {index + 1}",
+                        "type": field_type,
+                        "required": bool(field.required),
+                        "placeholder": self._trim_text(field.placeholder, 90),
+                        "help_text": self._trim_text(field.help_text, 120),
+                        "options": options,
+                    },
+                ),
+            )
+
+        if not fields:
+            fields = [
+                IntakeFormDraftFieldDto(
+                    field_key="summary",
+                    label="Request summary",
+                    type="TEXT",
+                    required=True,
+                    placeholder="Briefly describe what you need",
+                    help_text="Use a short title that helps the project team understand the request.",
+                    options=[],
+                ),
+                IntakeFormDraftFieldDto(
+                    field_key="details",
+                    label="Request details",
+                    type="TEXTAREA",
+                    required=True,
+                    placeholder="Add context, expected result, and constraints",
+                    help_text="Share enough detail so the team can create a useful issue.",
+                    options=[],
+                ),
+            ]
+
+        title_field_key = self._resolve_intake_title_key(draft.title_field_key, fields)
+        return draft.model_copy(
+            update={
+                "name": self._trim_text(draft.name, 90) or "Project intake form",
+                "description": self._trim_text(draft.description, 180),
+                "title_field_key": title_field_key,
+                "fields": fields,
+                # Routing rules are intentionally disabled in the UI now.
+                "assignment_rules": [],
+                "rationale": self._trim_text(draft.rationale, 420),
+            },
+        )
+
+    def _slugify_key(self, value: str | None) -> str:
+        normalized = re.sub(r"[^a-z0-9]+", "-", (value or "").lower()).strip("-")
+        return normalized or "field"
+
+    def _unique_intake_field_key(self, base_key: str, used_keys: set[str], index: int) -> str:
+        candidate = base_key or f"field-{index + 1}"
+        suffix = 2
+        while candidate in used_keys:
+            candidate = f"{base_key}-{suffix}"
+            suffix += 1
+        used_keys.add(candidate)
+        return candidate
+
+    def _normalize_intake_field_type(self, value: str | None) -> str:
+        normalized = (value or "").strip().upper()
+        if normalized in {"TEXT", "TEXTAREA", "DROPDOWN", "DATE"}:
+            return normalized
+        if normalized in {"SELECT", "CHOICE", "RADIO"}:
+            return "DROPDOWN"
+        return "TEXT"
+
+    def _clean_intake_options(self, values: list[str]) -> list[str]:
+        seen: set[str] = set()
+        options: list[str] = []
+        for value in values:
+            normalized = self._trim_text(value, 48)
+            if not normalized:
+                continue
+            key = normalized.lower()
+            if key in seen:
+                continue
+            seen.add(key)
+            options.append(normalized)
+            if len(options) >= 6:
+                break
+        return options
+
+    def _resolve_intake_title_key(self, title_field_key: str | None, fields: list[IntakeFormDraftFieldDto]) -> str:
+        available_keys = {field.field_key for field in fields}
+        if title_field_key and title_field_key.strip():
+            requested_key = self._slugify_key(title_field_key)
+            if requested_key in available_keys:
+                return requested_key
+        preferred = next(
+            (
+                field.field_key
+                for field in fields
+                if field.required and field.type in {"TEXT", "TEXTAREA"}
+            ),
+            None,
+        )
+        return preferred or fields[0].field_key
+
     def _compact_intake_submission_context(
         self,
         submission: Any,
@@ -2354,16 +2847,31 @@ class WorkflowService:
             return ""
         return normalized[:limit]
 
-    def _rank_assignment_candidates(self, title: str, description: str | None, labels: list, members: list) -> list[AssignmentCandidateDto]:
-        issue_text = self._normalize_assignment_text(
-            f"{title} {description or ''} {' '.join(label.name for label in labels)}",
-        )
+    def _rank_assignment_candidates(self, issue_profile: dict[str, Any], members: list) -> list[AssignmentCandidateDto]:
+        issue_text = issue_profile["text"]
+        required_domains = issue_profile["required_domains"]
+        issue_keywords = issue_profile["keywords"]
         ranked: list[AssignmentCandidateDto] = []
         for member in members:
             active = member.active_sprint_issue_count or 0
             open_issues = member.open_issue_count or 0
-            matched = self._matched_member_skills(issue_text, member.skills)
-            skill_score = self._assignment_skill_score(len(matched))
+            matched, matched_domains, direct_match_count = self._matched_member_skills(
+                issue_text,
+                required_domains,
+                member.skills,
+                issue_keywords,
+            )
+            domain_coverage = (
+                len(matched_domains) / len(required_domains)
+                if required_domains
+                else (1.0 if matched else 0.0)
+            )
+            skill_score = self._assignment_skill_score(
+                matched_skill_count=len(matched),
+                domain_coverage=domain_coverage,
+                direct_match_count=direct_match_count,
+                has_required_domains=bool(required_domains),
+            )
             availability, availability_score = self._assignment_availability(open_issues, active)
             role_score = self._assignment_role_score(member.project_role)
             score = round(
@@ -2378,6 +2886,9 @@ class WorkflowService:
                 open_issue_count=open_issues,
                 active_sprint_issue_count=active,
                 project_role=member.project_role,
+                issue_keywords=issue_keywords,
+                required_domains=required_domains,
+                matched_domains=matched_domains,
             )
             ranked.append(
                 AssignmentCandidateDto(
@@ -2393,40 +2904,199 @@ class WorkflowService:
                 ),
             )
         ranked.sort(key=lambda item: item.score, reverse=True)
-        return ranked[:5]
+        return ranked[:MAX_ASSIGNMENT_CANDIDATES]
 
     def _normalize_assignment_text(self, value: str) -> str:
         return re.sub(r"[^a-z0-9]+", " ", value.lower()).strip()
 
-    def _matched_member_skills(self, issue_text: str, skills: list[str]) -> list[str]:
+    def _assignment_issue_profile(self, title: str, description: str | None, labels: list) -> dict[str, Any]:
+        label_names = [name for label in labels if (name := self._assignment_label_name(label))]
+        issue_text = self._normalize_assignment_text(
+            f"{title} {description or ''} {' '.join(label_names)}",
+        )
+        issue_tokens = set(issue_text.split())
+        domain_signals: dict[str, list[str]] = {}
+        for domain, config in ASSIGNMENT_DOMAIN_LEXICON.items():
+            hits = [
+                term
+                for term in sorted(config["issue_terms"], key=lambda value: (-len(value), value))
+                if self._assignment_contains_term(issue_text, issue_tokens, term)
+            ]
+            if hits:
+                domain_signals[domain] = hits[:5]
+
+        required_domains = sorted(
+            domain_signals,
+            key=lambda domain: (-len(domain_signals[domain]), self._assignment_domain_label(domain)),
+        )
+        keywords = self._assignment_issue_keywords(title, description, label_names, required_domains)
+        return {
+            "text": issue_text,
+            "label_names": label_names,
+            "keywords": keywords,
+            "required_domains": required_domains,
+            "domain_signals": domain_signals,
+        }
+
+    def _assignment_label_name(self, label: Any) -> str:
+        if isinstance(label, dict):
+            value = label.get("name")
+        else:
+            value = getattr(label, "name", None)
+        return value.strip() if isinstance(value, str) and value.strip() else ""
+
+    def _assignment_issue_keywords(
+        self,
+        title: str,
+        description: str | None,
+        label_names: list[str],
+        required_domains: list[str],
+    ) -> list[str]:
+        keywords: list[str] = []
+        seen: set[str] = set()
+
+        for label in label_names:
+            normalized_label = label.strip()
+            key = normalized_label.lower()
+            if key and key not in seen:
+                seen.add(key)
+                keywords.append(normalized_label)
+            if len(keywords) >= 6:
+                return keywords
+
+        for domain in required_domains:
+            label = self._assignment_domain_label(domain)
+            key = label.lower()
+            if key and key not in seen:
+                seen.add(key)
+                keywords.append(label)
+            if len(keywords) >= 6:
+                return keywords
+
+        source = self._normalize_assignment_text(f"{title} {description or ''}")
+        for token in source.split():
+            if len(token) < 4 or token in ASSIGNMENT_KEYWORD_STOPWORDS or token in seen:
+                continue
+            seen.add(token)
+            keywords.append(token)
+            if len(keywords) >= 6:
+                break
+        return keywords
+
+    def _matched_member_skills(
+        self,
+        issue_text: str,
+        required_domains: list[str],
+        skills: list[str],
+        issue_keywords: list[str],
+    ) -> tuple[list[str], list[str], int]:
         matched: list[str] = []
-        for skill in skills:
+        matched_domains: list[str] = []
+        matched_domain_keys: set[str] = set()
+        direct_match_count = 0
+        issue_tokens = set(issue_text.split())
+        keyword_tokens = {
+            token
+            for keyword in issue_keywords
+            for token in self._normalize_assignment_text(keyword).split()
+            if token and token not in ASSIGNMENT_KEYWORD_STOPWORDS
+        }
+        for skill in skills or []:
+            if not isinstance(skill, str):
+                continue
             normalized_skill = self._normalize_assignment_text(skill)
             if not normalized_skill:
                 continue
+            has_direct_match = False
             if normalized_skill in issue_text:
-                matched.append(skill)
-                continue
-            tokens = [token for token in normalized_skill.split() if len(token) >= 3]
-            if tokens and all(token in issue_text for token in tokens):
-                matched.append(skill)
-        return matched
+                if skill not in matched:
+                    matched.append(skill)
+                direct_match_count += 1
+                has_direct_match = True
+            tokens = [
+                token
+                for token in normalized_skill.split()
+                if len(token) >= 3 and token not in ASSIGNMENT_KEYWORD_STOPWORDS
+            ]
+            if not has_direct_match and tokens and all(token in issue_text for token in tokens):
+                if skill not in matched:
+                    matched.append(skill)
+                direct_match_count += 1
+                has_direct_match = True
+            elif not has_direct_match and tokens:
+                overlap = [token for token in tokens if token in issue_tokens or token in keyword_tokens]
+                if len(tokens) == 1 and overlap:
+                    if skill not in matched:
+                        matched.append(skill)
+                elif len(tokens) > 1 and len(overlap) / len(tokens) >= 0.5:
+                    if skill not in matched:
+                        matched.append(skill)
 
-    def _assignment_skill_score(self, matched_skill_count: int) -> float:
-        if matched_skill_count >= 3:
-            return 100.0
-        if matched_skill_count == 2:
-            return 82.0
-        if matched_skill_count == 1:
-            return 60.0
-        return 24.0
+            for domain in self._skill_domains_for(normalized_skill):
+                if domain in required_domains and domain not in matched_domain_keys:
+                    matched_domain_keys.add(domain)
+                    matched_domains.append(domain)
+                    if skill not in matched:
+                        matched.append(skill)
+
+        return matched[:6], matched_domains, direct_match_count
+
+    def _assignment_contains_term(self, text: str, tokens: set[str], term: str) -> bool:
+        normalized = self._normalize_assignment_text(term)
+        if not normalized:
+            return False
+        if " " in normalized:
+            return f" {normalized} " in f" {text} "
+        return normalized in tokens
+
+    def _skill_domains_for(self, normalized_skill: str) -> list[str]:
+        skill_tokens = set(normalized_skill.split())
+        domains: list[str] = []
+        for domain, config in ASSIGNMENT_DOMAIN_LEXICON.items():
+            if any(
+                self._assignment_contains_term(normalized_skill, skill_tokens, term)
+                for term in config["skill_terms"]
+            ):
+                domains.append(domain)
+        return domains
+
+    def _assignment_domain_label(self, domain: str) -> str:
+        config = ASSIGNMENT_DOMAIN_LEXICON.get(domain)
+        if config:
+            return str(config["label"])
+        return domain.replace("_", " ")
+
+    def _assignment_skill_score(
+        self,
+        *,
+        matched_skill_count: int,
+        domain_coverage: float,
+        direct_match_count: int,
+        has_required_domains: bool,
+    ) -> float:
+        if not has_required_domains:
+            if matched_skill_count >= 2:
+                return 78.0
+            if matched_skill_count == 1:
+                return 64.0
+            return 38.0
+
+        if matched_skill_count == 0:
+            return 28.0
+
+        score = 48.0 + (42.0 * max(0.0, min(domain_coverage, 1.0)))
+        score += min(10.0, direct_match_count * 5.0)
+        score += min(8.0, max(0, matched_skill_count - 1) * 3.0)
+        return min(100.0, score)
 
     def _assignment_availability(self, open_issue_count: int, active_sprint_issue_count: int) -> tuple[str, float]:
-        if active_sprint_issue_count == 0 and open_issue_count <= 2:
-            return "LIGHT_LOAD", 95.0
-        if active_sprint_issue_count <= 2 and open_issue_count <= 5:
-            return "BALANCED", 72.0
-        return "BUSY", 38.0
+        pressure = (active_sprint_issue_count * 12.0) + (open_issue_count * 4.0)
+        score = max(25.0, min(100.0, 100.0 - pressure))
+        if score >= 82.0:
+            return "LIGHT_LOAD", score
+        if score >= 55.0:
+            return "BALANCED", score
+        return "BUSY", score
 
     def _assignment_role_score(self, project_role: str | None) -> float:
         normalized_role = (project_role or "").upper()
@@ -2448,28 +3118,54 @@ class WorkflowService:
         open_issue_count: int,
         active_sprint_issue_count: int,
         project_role: str | None,
+        issue_keywords: list[str],
+        required_domains: list[str],
+        matched_domains: list[str],
     ) -> str:
         role_label = (project_role or "project member").replace("_", " ").title()
+        issue_focus = ", ".join(issue_keywords[:3]) if issue_keywords else "the issue scope"
+        required_domain_labels = [self._assignment_domain_label(domain) for domain in required_domains[:3]]
+        matched_domain_labels = [self._assignment_domain_label(domain) for domain in matched_domains[:3]]
+        domain_need = ", ".join(required_domain_labels) if required_domain_labels else issue_focus
         if matched_skills:
-            skill_sentence = "This person matches the task well through " + ", ".join(matched_skills[:3]) + "."
+            skill_sentence = (
+                f"The issue signals {domain_need} work, and this member covers "
+                f"{', '.join(matched_domain_labels) if matched_domain_labels else 'the detected scope'} through "
+                f"{', '.join(matched_skills[:3])}."
+            )
         else:
-            skill_sentence = "This person is a fallback option because the issue text does not strongly match their listed skills."
+            skill_sentence = (
+                f"The issue signals {domain_need} work, but this member has no listed skill that clearly covers those needs. "
+                "That lowers the recommendation even if their capacity looks available."
+            )
 
         if availability_label == "LIGHT_LOAD":
             availability_sentence = (
                 f"They currently have a light delivery load with {open_issue_count} open issue(s) "
-                f"and {active_sprint_issue_count} active sprint item(s)."
+                f"and {active_sprint_issue_count} active sprint item(s), which makes them a strong candidate for quick pickup."
             )
         elif availability_label == "BALANCED":
             availability_sentence = (
                 f"They have a balanced workload with {open_issue_count} open issue(s) "
-                f"and {active_sprint_issue_count} active sprint item(s), so they can still take focused work."
+                f"and {active_sprint_issue_count} active sprint item(s), so they can take the task if the scope stays focused."
             )
         else:
             availability_sentence = (
                 f"They are already carrying a heavier load with {open_issue_count} open issue(s) "
-                f"and {active_sprint_issue_count} active sprint item(s), which lowers their fit."
+                f"and {active_sprint_issue_count} active sprint item(s), so they should only be chosen if their expertise is decisive."
             )
 
-        role_sentence = f"Their current project role is {role_label}, which helps estimate delivery ownership for this task."
+        role_sentence = self._assignment_role_reason(role_label, project_role)
         return " ".join((skill_sentence, availability_sentence, role_sentence))
+
+    def _assignment_role_reason(self, role_label: str, project_role: str | None) -> str:
+        normalized_role = (project_role or "").upper()
+        if normalized_role == "CONTRIBUTOR":
+            return f"Their {role_label} role fits hands-on implementation and day-to-day delivery ownership."
+        if normalized_role == "OWNER":
+            return f"Their {role_label} role is useful when the task needs product or technical ownership decisions."
+        if normalized_role == "MANAGER":
+            return f"Their {role_label} role is best for coordination and prioritization, so implementation fit depends on their available capacity."
+        if normalized_role == "VIEWER":
+            return f"Their {role_label} role limits direct execution, which lowers assignment confidence unless their participation is explicitly required."
+        return f"Their {role_label} role provides enough project context to evaluate ownership, but it is not the strongest delivery signal."

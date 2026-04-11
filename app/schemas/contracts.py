@@ -470,7 +470,6 @@ class IntakeTriageDto(NovaTaskBaseModel):
     submission_id: str
     headline: str | None = None
     summary: str | None = None
-    confidence_score: float | None = None
     recommended_action: str | None = None
     suggested_title: str
     suggested_description: str

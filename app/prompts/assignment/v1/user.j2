@@ -7,15 +7,17 @@ Candidate shortlist (includes workload and skills data):
 Re-rank the shortlist if needed.
 For each candidate:
 - preserve user_id, display_name, project_role, open_issue_count, active_sprint_issue_count, and availability_label from the input
-- set score as a percentage from 0 to 100
+- set score as a percentage from 0 to 100; use 80-95 when the candidate clearly covers the detected required domains and has light/balanced sprint load
 - list matched_skills from the issue context
-- write reasoning as a strong 2-4 sentence explanation of why this person is recommended or why they rank lower, explicitly referencing skill fit, current availability, and project role fit
+- write reasoning as a strong 3-5 sentence explanation of why this person is recommended or why they rank lower
+- explicitly reference the issue title, labels, or problem domain, the concrete matched skills, the current workload, and the project role fit
+- if the skill match is weak, do not use the word fallback; explain that the recommendation is driven by capacity/role and name the missing skill evidence
 
 Also set:
 - headline: one-line recommendation
-- summary: 2-3 sentence manager-friendly explanation
+- summary: 2-3 sentence manager-friendly explanation of why the top candidate is stronger than the alternatives
 - recommended_user_id: the top pick's user_id
 - required_skills: the main skills this issue demands
 
-Keep scores realistic, easy to compare, and easy to explain to a project manager.
+Keep scores realistic, easy to compare, and easy to explain to a project manager. Avoid vague phrases; each explanation must feel specific to this issue and this member.
 Keep the same issue_id.

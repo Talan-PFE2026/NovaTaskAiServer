@@ -50,6 +50,7 @@ class OllamaChatModel(ChatModel):
         options: ChatGenerationOptions,
     ) -> str:
         started_at = perf_counter()
+        timeout_seconds = options.timeout_seconds or self._effective_timeout_seconds()
         logger.info(
             "Chat request started provider=ollama model=%s request_id=%s messages=%s",
             options.model,
@@ -66,6 +67,7 @@ class OllamaChatModel(ChatModel):
                     "temperature": options.temperature,
                     "max_tokens": options.max_tokens,
                 },
+                timeout=timeout_seconds,
             )
             response.raise_for_status()
         except Exception as exc:
@@ -80,7 +82,7 @@ class OllamaChatModel(ChatModel):
                 exc,
                 provider_name="ollama",
                 base_url=str(self._client.base_url),
-                timeout_seconds=self._client.timeout.read or self._client.timeout.connect or 0,
+                timeout_seconds=timeout_seconds,
                 model_name=options.model,
             ) from exc
         duration_ms = round((perf_counter() - started_at) * 1000, 2)
@@ -120,6 +122,9 @@ class OllamaChatModel(ChatModel):
                 context="chat response payload",
             ) from exc
 
+    def _effective_timeout_seconds(self) -> float:
+        return float(self._client.timeout.read or self._client.timeout.connect or 0)
+
 
 class NvidiaChatModel(ChatModel):
     provider = "nvidia"
@@ -138,6 +143,7 @@ class NvidiaChatModel(ChatModel):
         options: ChatGenerationOptions,
     ) -> str:
         started_at = perf_counter()
+        timeout_seconds = options.timeout_seconds or self._effective_timeout_seconds()
         logger.info(
             "Chat request started provider=nvidia model=%s request_id=%s messages=%s",
             options.model,
@@ -161,6 +167,7 @@ class NvidiaChatModel(ChatModel):
                     "Accept": "application/json",
                 },
                 json=payload,
+                timeout=timeout_seconds,
             )
             response.raise_for_status()
         except Exception as exc:
@@ -175,7 +182,7 @@ class NvidiaChatModel(ChatModel):
                 exc,
                 provider_name="nvidia",
                 base_url=str(self._client.base_url),
-                timeout_seconds=self._client.timeout.read or self._client.timeout.connect or 0,
+                timeout_seconds=timeout_seconds,
                 model_name=options.model,
             ) from exc
         duration_ms = round((perf_counter() - started_at) * 1000, 2)
@@ -214,6 +221,9 @@ class NvidiaChatModel(ChatModel):
                 model_name=options.model,
                 context="chat response payload",
             ) from exc
+
+    def _effective_timeout_seconds(self) -> float:
+        return float(self._client.timeout.read or self._client.timeout.connect or 0)
 
 
 class OllamaEmbeddingModel(EmbeddingModel):
