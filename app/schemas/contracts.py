@@ -1,0 +1,805 @@
+from __future__ import annotations
+
+from datetime import datetime
+from decimal import Decimal
+from typing import Any, Generic, Literal, TypeVar
+
+from pydantic import AliasChoices, ConfigDict, Field, field_validator, model_validator
+
+from app.schemas.base import NovaTaskBaseModel
+
+FeatureName = Literal[
+    "chat-respond",
+    "plan-generate",
+    "plan-revise",
+    "issue-summary",
+    "comment-summary",
+    "discussion-summary",
+    "semantic-search",
+    "assignment-suggest",
+    "intake-triage",
+    "intake-form-draft",
+    "sprint-summary",
+    "project-draft",
+    "project-copilot",
+    "issue-draft",
+]
+ProviderName = Literal["ollama", "nvidia"]
+
+
+class AiActorDto(NovaTaskBaseModel):
+    user_id: str
+    email: str
+    display_name: str | None = None
+    global_role: str | None = None
+    project_role: str | None = None
+
+
+PayloadT = TypeVar("PayloadT")
+ResultT = TypeVar("ResultT")
+
+
+class AiExecuteRequest(NovaTaskBaseModel, Generic[PayloadT]):
+    request_id: str
+    feature: FeatureName
+    project_id: str | None = None
+    actor: AiActorDto
+    payload: PayloadT
+    context_hints: dict[str, str] | None = None
+
+
+class AiExecuteResponse(NovaTaskBaseModel, Generic[ResultT]):
+    suggestion_id: str
+    feature: FeatureName
+    status: Literal["READY", "FAILED"]
+    provider: ProviderName
+    model: str
+    prompt_version: str
+    warnings: list[str] = Field(default_factory=list)
+    result: ResultT
+
+
+class OperationAcceptedDto(NovaTaskBaseModel):
+    status: Literal["QUEUED"]
+    message: str
+
+
+class AiApplyMetadataDto(NovaTaskBaseModel):
+    suggestion_id: str
+    provider: str
+    model: str
+    prompt_version: str
+    accepted_by_user_id: str
+
+
+class PlannerAttachmentDto(NovaTaskBaseModel):
+    name: str
+    mime_type: str | None = None
+    file_size: int | None = None
+    extracted_text: str | None = None
+    extraction_status: Literal["TEXT_EXTRACTED", "METADATA_ONLY"] = "METADATA_ONLY"
+
+
+class DraftProjectRequest(NovaTaskBaseModel):
+    prompt: str
+
+
+class ProjectCopilotConversationTurnDto(NovaTaskBaseModel):
+    role: Literal["USER", "ASSISTANT"]
+    content: str
+
+
+class ProjectCopilotAttachmentDto(NovaTaskBaseModel):
+    name: str
+    mime_type: str | None = None
+    file_size: int | None = None
+    extracted_text: str | None = None
+    extraction_status: Literal["TEXT_EXTRACTED", "METADATA_ONLY"] = "METADATA_ONLY"
+
+
+class ProjectCopilotChatRequest(NovaTaskBaseModel):
+    mode: Literal["ASK", "AGENT"]
+    message: str
+    conversation: list[ProjectCopilotConversationTurnDto] = Field(default_factory=list)
+    attachments: list[ProjectCopilotAttachmentDto] = Field(default_factory=list)
+
+
+class DraftIssueRequest(NovaTaskBaseModel):
+    prompt: str
+    parent_issue_id: str | None = None
+    epic_id: str | None = None
+    sprint_id: str | None = None
+
+
+class AssignmentSuggestionRequest(NovaTaskBaseModel):
+    issue_id: str
+
+
+class SprintSummaryRequest(NovaTaskBaseModel):
+    sprint_id: str | None = None
+    audience: Literal["TEAM", "MANAGER"]
+
+
+class IntakeTriageRequest(NovaTaskBaseModel):
+    submission_id: str | None = None
+
+
+class IssueSummaryRequest(NovaTaskBaseModel):
+    issue_id: str | None = None
+    include_attachments: bool = False
+
+
+class ChatConversationTurnDto(NovaTaskBaseModel):
+    role: Literal["USER", "ASSISTANT", "SYSTEM"]
+    content: str
+
+
+class ChatRespondRequest(NovaTaskBaseModel):
+    message: str
+    conversation: list[ChatConversationTurnDto] = Field(default_factory=list)
+    attachments: list[PlannerAttachmentDto] = Field(default_factory=list)
+    current_draft: BacklogPlanDraftDto | None = None
+    mode: Literal["ASK", "AGENT"] = "AGENT"
+    intent: Literal[
+        "CLARIFY_REQUIREMENTS",
+        "NO_PROPOSAL",
+        "CREATE_SPRINT",
+        "CREATE_EPIC",
+        "CREATE_TASK",
+        "CREATE_SUBTASK",
+        "FULL_PLAN",
+        "REVISE_PROPOSAL",
+    ] | None = None
+
+
+class SearchQueryRequest(NovaTaskBaseModel):
+    query: str
+    limit: int | None = None
+
+
+class PlanGenerateRequest(NovaTaskBaseModel):
+    prompt: str
+    attachments: list[PlannerAttachmentDto] = Field(default_factory=list)
+
+
+class BacklogPlanSprintDraftDto(NovaTaskBaseModel):
+    operation: Literal["CREATE", "UPDATE"] = "CREATE"
+    target_id: str | None = None
+    name: str
+    goal: str | None = None
+    start_date: str | None = None
+    end_date: str | None = None
+
+
+class BacklogPlanIssueDraftDto(NovaTaskBaseModel):
+    client_id: str
+    operation: Literal["CREATE", "UPDATE"] = "CREATE"
+    target_id: str | None = None
+    title: str
+    description: str | None = None
+    type: str = "TASK"
+    priority: str = "MEDIUM"
+    story_points: int | None = None
+    acceptance_criteria: list[str] = Field(default_factory=list)
+    subtasks: list["BacklogPlanIssueDraftDto"] = Field(default_factory=list)
+
+
+class BacklogPlanEpicDraftDto(NovaTaskBaseModel):
+    client_id: str
+    operation: Literal["CREATE", "UPDATE"] = "CREATE"
+    target_id: str | None = None
+    title: str
+    description: str | None = None
+    issues: list[BacklogPlanIssueDraftDto] = Field(default_factory=list)
+
+
+class BacklogPlanDraftDto(NovaTaskBaseModel):
+    summary: str
+    sprint: BacklogPlanSprintDraftDto | None = None
+    epics: list[BacklogPlanEpicDraftDto] = Field(default_factory=list)
+    backlog_items: list[BacklogPlanIssueDraftDto] = Field(default_factory=list)
+
+
+class PlanReviseRequest(NovaTaskBaseModel):
+    feedback: str
+    current_draft: BacklogPlanDraftDto
+
+
+class ChatIntentDto(NovaTaskBaseModel):
+    intent: Literal[
+        "CREATE_SPRINT",
+        "CREATE_EPIC",
+        "CREATE_TASK",
+        "CREATE_SUBTASK",
+        "CREATE_FULL_PLAN",
+        "REVISE_DRAFT",
+        "ANSWER",
+        "OFF_TOPIC",
+    ]
+    rationale: str | None = None
+
+
+class BacklogPlanIssueListDto(NovaTaskBaseModel):
+    issues: list[BacklogPlanIssueDraftDto] = Field(default_factory=list)
+
+
+class BacklogPlanSubtaskListDto(NovaTaskBaseModel):
+    subtasks: list[BacklogPlanIssueDraftDto] = Field(default_factory=list)
+
+
+class ChatRespondDto(NovaTaskBaseModel):
+    intent: Literal[
+        "CREATE_SPRINT",
+        "CREATE_EPIC",
+        "CREATE_TASK",
+        "CREATE_SUBTASK",
+        "CREATE_FULL_PLAN",
+        "REVISE_DRAFT",
+        "ANSWER",
+        "OFF_TOPIC",
+    ]
+    reply: str
+    follow_up_questions: list[str] = Field(default_factory=list)
+    proposal: BacklogPlanDraftDto | None = None
+    warnings: list[str] = Field(default_factory=list)
+
+    @model_validator(mode="before")
+    @classmethod
+    def ensure_reply_text(cls, value: object) -> object:
+        if not isinstance(value, dict):
+            return value
+
+        data = dict(value)
+        if data.get("reply") is None:
+            if data.get("proposal") is not None:
+                data["reply"] = "I prepared a structured backlog proposal for review."
+            else:
+                data["reply"] = "I reviewed the request and I can keep iterating with you."
+        return data
+
+
+class ProjectEpicDraftDto(NovaTaskBaseModel):
+    title: str
+    description: str | None = None
+
+
+class ProjectSprintDraftDto(NovaTaskBaseModel):
+    name: str
+    goal: str | None = None
+    start_date: str | None = None
+    end_date: str | None = None
+
+
+class TaskTemplateSubtaskDraftDto(NovaTaskBaseModel):
+    title: str
+    description: str | None = None
+    priority: str | None = None
+
+
+class TaskTemplateDraftDto(NovaTaskBaseModel):
+    name: str
+    description: str | None = None
+    issue_type: str
+    acceptance_criteria: list[str] = Field(default_factory=list)
+    subtasks: list[TaskTemplateSubtaskDraftDto] = Field(default_factory=list)
+
+
+class ProjectDraftDto(NovaTaskBaseModel):
+    name: str
+    description: str | None = None
+    suggested_epics: list[ProjectEpicDraftDto] = Field(default_factory=list)
+    suggested_sprint: ProjectSprintDraftDto | None = None
+    suggested_templates: list[TaskTemplateDraftDto] = Field(default_factory=list)
+
+
+class ProjectCopilotReferencedFileDto(NovaTaskBaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    name: str
+    mime_type: str | None = None
+    extraction_status: Literal["TEXT_EXTRACTED", "METADATA_ONLY"] = "METADATA_ONLY"
+
+
+class ProjectCopilotProjectUpdateDto(NovaTaskBaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    name: str | None = None
+    description: str | None = None
+    reasoning: str | None = None
+
+
+class ProjectCopilotEpicCreateDto(NovaTaskBaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    title: str
+    description: str | None = None
+    reasoning: str | None = None
+    issues: list["ProjectCopilotIssueCreateDto"] = Field(default_factory=list)
+
+
+class ProjectCopilotIssueCreateDto(NovaTaskBaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    title: str
+    description: str | None = None
+    type: str = "TASK"
+    priority: str = "MEDIUM"
+    story_points: int | None = None
+    reasoning: str | None = None
+
+
+class ProjectCopilotSprintCreateDto(NovaTaskBaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    name: str
+    goal: str | None = None
+    start_date: str | None = None
+    end_date: str | None = None
+    reasoning: str | None = None
+
+
+class ProjectCopilotProposalDto(NovaTaskBaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    id: str
+    type: Literal["UPDATE_PROJECT", "CREATE_EPIC", "CREATE_SPRINT"]
+    title: str
+    summary: str
+    project_update: ProjectCopilotProjectUpdateDto | None = None
+    epic_create: ProjectCopilotEpicCreateDto | None = None
+    sprint_create: ProjectCopilotSprintCreateDto | None = None
+
+
+class ProjectCopilotResponseDto(NovaTaskBaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    mode: Literal["ASK", "AGENT"]
+    reply: str = ""
+    warnings: list[str] = Field(default_factory=list)
+    referenced_files: list[ProjectCopilotReferencedFileDto] = Field(default_factory=list)
+    proposals: list[ProjectCopilotProposalDto] = Field(default_factory=list)
+
+    @model_validator(mode="before")
+    @classmethod
+    def ensure_reply_text(cls, value: object) -> object:
+        if not isinstance(value, dict):
+            return value
+
+        data = dict(value)
+        if data.get("reply") is None:
+            proposals = data.get("proposals") or []
+            mode = data.get("mode")
+            if proposals:
+                data["reply"] = "I prepared reviewable project suggestions based on the current context."
+            elif mode == "ASK":
+                data["reply"] = "I reviewed the project context and I am ready to keep iterating with you."
+            else:
+                data["reply"] = "I reviewed the project context."
+        return data
+
+
+class IssueSubtaskDraftDto(NovaTaskBaseModel):
+    title: str
+    description: str | None = None
+    priority: str | None = None
+
+
+class IssueDraftDto(NovaTaskBaseModel):
+    title: str
+    description: str | None = None
+    type: str
+    priority: str
+    story_points: int | None = None
+    original_estimate_minutes: int | None = None
+    epic_id: str | None = None
+    sprint_id: str | None = None
+    label_names: list[str] = Field(default_factory=list)
+    acceptance_criteria: list[str] = Field(default_factory=list)
+    subtasks: list[IssueSubtaskDraftDto] = Field(default_factory=list)
+
+
+class AssignmentCandidateDto(NovaTaskBaseModel):
+    user_id: str
+    display_name: str
+    score: Decimal
+    reasoning: str
+    matched_skills: list[str] = Field(default_factory=list)
+    project_role: str | None = None
+    open_issue_count: int | None = None
+    active_sprint_issue_count: int | None = None
+    availability_label: str | None = None
+
+    @field_validator("score")
+    @classmethod
+    def clamp_score(cls, value: Decimal) -> Decimal:
+        return max(Decimal("0"), min(Decimal("100"), value))
+
+
+class AssignmentSuggestionResultDto(NovaTaskBaseModel):
+    issue_id: str
+    headline: str | None = None
+    summary: str | None = None
+    recommended_user_id: str | None = None
+    required_skills: list[str] = Field(default_factory=list)
+    suggestions: list[AssignmentCandidateDto] = Field(default_factory=list)
+
+
+class SprintSummaryDto(NovaTaskBaseModel):
+    sprint_id: str
+    audience: Literal["TEAM", "MANAGER"]
+    headline: str
+    summary: str
+    completed_highlights: list[str] = Field(default_factory=list)
+    blockers: list[str] = Field(default_factory=list)
+    risks: list[str] = Field(default_factory=list)
+    next_actions: list[str] = Field(default_factory=list)
+
+
+class IntakeFormDraftFieldDto(NovaTaskBaseModel):
+    field_key: str
+    label: str
+    type: str
+    required: bool | None = None
+    placeholder: str | None = None
+    help_text: str | None = None
+    options: list[str] = Field(default_factory=list)
+
+
+class IntakeFormDraftRuleDto(NovaTaskBaseModel):
+    field_key: str
+    match_value: str | None = None
+    assignee_id: str | None = None
+    assignee_display_name: str | None = None
+    reasoning: str | None = None
+
+
+class IntakeFormDraftDto(NovaTaskBaseModel):
+    name: str
+    description: str | None = None
+    title_field_key: str | None = None
+    fields: list[IntakeFormDraftFieldDto] = Field(default_factory=list)
+    assignment_rules: list[IntakeFormDraftRuleDto] = Field(default_factory=list)
+    rationale: str | None = None
+
+
+class IntakeFormDraftRequest(NovaTaskBaseModel):
+    prompt: str
+
+
+class IntakeTriageDto(NovaTaskBaseModel):
+    submission_id: str
+    headline: str | None = None
+    summary: str | None = None
+    recommended_action: str | None = None
+    suggested_title: str
+    suggested_description: str
+    suggested_priority: str
+    suggested_type: str
+    suggested_label_names: list[str] = Field(default_factory=list)
+    suggested_epic_id: str | None = None
+    suggested_assignee_id: str | None = None
+    missing_information: list[str] = Field(default_factory=list)
+    follow_up_questions: list[str] = Field(default_factory=list)
+    similar_items: list[Any] = Field(default_factory=list)
+    reasoning: str
+
+
+class IssueSummaryDto(NovaTaskBaseModel):
+    issue_id: str
+    headline: str
+    summary: str
+    key_points: list[str] = Field(default_factory=list)
+    blockers: list[str] = Field(default_factory=list)
+    next_actions: list[str] = Field(default_factory=list)
+
+
+class DiscussionSummaryDto(NovaTaskBaseModel):
+    issue_id: str
+    headline: str
+    summary: str
+    decisions: list[str] = Field(default_factory=list)
+    blockers: list[str] = Field(default_factory=list)
+    next_actions: list[str] = Field(default_factory=list)
+
+
+class CommentSummaryDto(NovaTaskBaseModel):
+    issue_id: str
+    headline: str
+    summary: str
+    decisions: list[str] = Field(default_factory=list)
+    blockers: list[str] = Field(default_factory=list)
+    next_actions: list[str] = Field(default_factory=list)
+
+
+class SemanticSearchResultDto(NovaTaskBaseModel):
+    entity_type: str
+    entity_id: str
+    title: str
+    snippet: str
+    score: Decimal
+    source_url: str | None = None
+    parent_entity_id: str | None = None
+
+
+class SemanticSearchDto(NovaTaskBaseModel):
+    query: str
+    results: list[SemanticSearchResultDto] = Field(default_factory=list)
+    answer: str | None = None
+
+
+class LabelDto(NovaTaskBaseModel):
+    id: str | None = None
+    name: str
+    color: str | None = None
+
+
+class EpicLiteDto(NovaTaskBaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    id: str
+    title: str
+    description: str | None = None
+    status: str | None = None
+
+
+class SprintLiteDto(NovaTaskBaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    id: str
+    name: str
+    goal: str | None = None
+    status: str | None = None
+    start_date: str | None = None
+    end_date: str | None = None
+
+
+class AiProjectSnapshotDto(NovaTaskBaseModel):
+    project_id: str
+    name: str
+    description: str | None = None
+    labels: list[LabelDto] = Field(default_factory=list)
+    epics: list[EpicLiteDto] = Field(default_factory=list)
+    active_sprint: SprintLiteDto | None = None
+
+
+class AiPlannerIssueLiteDto(NovaTaskBaseModel):
+    issue_id: str
+    title: str
+    description: str | None = None
+    status: str
+    priority: str
+    type: str
+    epic_id: str | None = None
+    parent_id: str | None = None
+    sprint_id: str | None = None
+    story_points: int | None = None
+
+
+class AiPlannerContextDto(NovaTaskBaseModel):
+    project_id: str
+    name: str
+    description: str | None = None
+    labels: list[LabelDto] = Field(default_factory=list)
+    epics: list[EpicLiteDto] = Field(default_factory=list)
+    active_sprint: SprintLiteDto | None = None
+    backlog_items: list[AiPlannerIssueLiteDto] = Field(default_factory=list)
+
+
+class AiMemberSnapshotDto(NovaTaskBaseModel):
+    user_id: str
+    display_name: str
+    email: str
+    project_role: str | None = None
+    skills: list[str] = Field(default_factory=list)
+    open_issue_count: int = 0
+    active_sprint_issue_count: int = 0
+
+
+class AiProjectMembersDto(NovaTaskBaseModel):
+    project_id: str
+    members: list[AiMemberSnapshotDto] = Field(default_factory=list)
+
+
+class AiCommentDto(NovaTaskBaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    comment_id: str
+    body: str = Field(validation_alias=AliasChoices("body", "content"))
+    author_id: str | None = None
+    author_name: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices("authorName", "authorDisplayName"),
+    )
+    created_at: datetime | None = None
+    updated_at: datetime | None = None
+    edited: bool | None = None
+
+
+class AiAttachmentMetaDto(NovaTaskBaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    attachment_id: str
+    filename: str
+    mime_type: str | None = None
+    file_size: int | None = None
+    uploader_id: str | None = None
+    uploader_display_name: str | None = None
+    created_at: datetime | None = None
+
+
+class AiWorklogDto(NovaTaskBaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    worklog_id: str
+    author_id: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices("authorId", "userId"),
+    )
+    author_name: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices("authorName", "userDisplayName"),
+    )
+    minutes: int = 0
+    note: str | None = None
+    source: str | None = None
+    started_at: datetime | None = None
+    ended_at: datetime | None = None
+    created_at: datetime | None = None
+
+
+class AiIssueLinkDto(NovaTaskBaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    type: str = Field(validation_alias=AliasChoices("type", "linkType"))
+    target_issue_id: str
+    target_issue_title: str | None = None
+    link_id: str | None = None
+    source_issue_id: str | None = None
+
+
+class AiIssueContextDto(NovaTaskBaseModel):
+    issue_id: str
+    project_id: str
+    title: str
+    description: str | None = None
+    status: str
+    priority: str
+    type: str
+    epic_id: str | None = None
+    sprint_id: str | None = None
+    assignee_id: str | None = None
+    labels: list[LabelDto] = Field(default_factory=list)
+    comments: list[AiCommentDto] = Field(default_factory=list)
+    attachments: list[AiAttachmentMetaDto] = Field(default_factory=list)
+    worklogs: list[AiWorklogDto] = Field(default_factory=list)
+    links: list[AiIssueLinkDto] = Field(default_factory=list)
+
+
+class AiSprintIssueDto(NovaTaskBaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    issue_id: str
+    title: str
+    status: str
+    priority: str
+    assignee_id: str | None = None
+    assignee_name: str | None = None
+    story_points: int | None = None
+    original_estimate_minutes: int | None = None
+    total_logged_minutes: int | None = None
+
+
+class AiAuditLiteDto(NovaTaskBaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    audit_id: str | None = None
+    action: str | None = None
+    entity_type: str | None = None
+    entity_id: str | None = None
+    field: str | None = None
+    old_value: str | None = None
+    new_value: str | None = None
+    actor_id: str | None = None
+    event_type: str | None = None
+    message: str | None = None
+    occurred_at: datetime | None = None
+    timestamp: datetime | None = None
+
+
+class AiSprintContextDto(NovaTaskBaseModel):
+    sprint_id: str
+    project_id: str
+    name: str
+    goal: str | None = None
+    status: str
+    start_date: str | None = None
+    end_date: str | None = None
+    issues: list[AiSprintIssueDto] = Field(default_factory=list)
+    recent_activity: list[AiAuditLiteDto] = Field(default_factory=list)
+
+
+class AiIntakeAnswerDto(NovaTaskBaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    question: str = Field(validation_alias=AliasChoices("question", "fieldLabel", "fieldKey"))
+    answer: str = Field(validation_alias=AliasChoices("answer", "value"))
+
+
+class AiIntakeRuleDto(NovaTaskBaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    name: str = Field(validation_alias=AliasChoices("name", "fieldKey"))
+    description: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices("description", "matchValue"),
+    )
+    assignee_id: str | None = None
+    assignee_display_name: str | None = None
+
+
+class AiIntakeSubmissionContextDto(NovaTaskBaseModel):
+    submission_id: str
+    project_id: str
+    form_name: str
+    form_description: str | None = None
+    submitter_name: str | None = None
+    submitter_email: str | None = None
+    answers: list[AiIntakeAnswerDto] = Field(default_factory=list)
+    assignment_rules: list[AiIntakeRuleDto] = Field(default_factory=list)
+    created_issue_id: str | None = None
+
+
+class AiAttachmentDownloadDto(NovaTaskBaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    attachment_id: str
+    project_id: str
+    issue_id: str | None = None
+    filename: str
+    mime_type: str | None = None
+    download_url: str
+    expires_at: datetime | None = None
+
+
+class IndexPageDto(NovaTaskBaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    items: list[dict[str, Any]] = Field(default_factory=list)
+    page: int = 0
+    size: int = 0
+    total_elements: int = 0
+    total_pages: int = 0
+    has_next: bool = False
+    next_cursor: str | None = None
+
+
+class IndexDocumentDto(NovaTaskBaseModel):
+    entity_type: str
+    entity_id: str
+    project_id: str
+    parent_entity_id: str | None = None
+    title: str
+    body: str
+    source_updated_at: datetime | None = None
+    source_url: str | None = None
+    metadata: dict[str, Any] = Field(default_factory=dict)
+
+
+class AiIndexSyncEventDto(NovaTaskBaseModel):
+    event_id: str
+    op: Literal["UPSERT", "DELETE"]
+    project_id: str
+    entity_type: Literal["EPIC", "ISSUE", "COMMENT", "ATTACHMENT"]
+    entity_id: str
+    source_updated_at: datetime | None = None
+
+
+class DomainEventDto(NovaTaskBaseModel):
+    event_id: str
+    event_type: str
+    occurred_at: datetime
+    project_id: str | None = None
+    aggregate_type: str
+    aggregate_id: str
+    actor_id: str | None = None
+    payload: dict[str, Any] = Field(default_factory=dict)

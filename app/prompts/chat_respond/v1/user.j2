@@ -1,0 +1,21 @@
+Stage: {{ stage }}
+
+Actor:
+{{ request.actor }}
+
+Planner context:
+{{ planner_context }}
+
+Conversation:
+{{ conversation }}
+
+Current draft:
+{{ current_draft }}
+
+User message:
+{{ message }}
+
+Intent hint:
+{{ intent }}
+
+If the user wants planning help, produce the best possible structured proposal for the current project.

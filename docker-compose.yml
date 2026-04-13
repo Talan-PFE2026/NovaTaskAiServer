@@ -1,0 +1,128 @@
+services:
+  ai-db:
+    image: pgvector/pgvector:pg16
+    container_name: novatask-ai-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${AI_POSTGRES_DB:-novatask_ai}
+      POSTGRES_USER: ${AI_POSTGRES_USER:-novatask}
+      POSTGRES_PASSWORD: ${AI_POSTGRES_PASSWORD:-novatask}
+    ports:
+      - "${AI_POSTGRES_PORT:-5434}:5432"
+    volumes:
+      - ai_postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${AI_POSTGRES_USER:-novatask} -d ${AI_POSTGRES_DB:-novatask_ai}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - novatask-ai-dev
+
+  kafka:
+    image: apache/kafka:4.0.1
+    container_name: novatask-ai-kafka
+    restart: unless-stopped
+    ports:
+      - "${AI_KAFKA_EXTERNAL_PORT:-9094}:9094"
+    environment:
+      KAFKA_NODE_ID: "1"
+      KAFKA_PROCESS_ROLES: "broker,controller"
+      KAFKA_CONTROLLER_LISTENER_NAMES: "CONTROLLER"
+      KAFKA_LISTENERS: "PLAINTEXT://:9092,CONTROLLER://:9093,EXTERNAL://:9094"
+      KAFKA_ADVERTISED_LISTENERS: "PLAINTEXT://kafka:9092,EXTERNAL://localhost:${AI_KAFKA_EXTERNAL_PORT:-9094}"
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: "PLAINTEXT:PLAINTEXT,CONTROLLER:PLAINTEXT,EXTERNAL:PLAINTEXT"
+      KAFKA_CONTROLLER_QUORUM_VOTERS: "1@kafka:9093"
+      KAFKA_INTER_BROKER_LISTENER_NAME: "PLAINTEXT"
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: "1"
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: "1"
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: "1"
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: "0"
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "true"
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --list > /dev/null 2>&1"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+    networks:
+      - novatask-ai-dev
+
+  ai-api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: novatask-ai-api
+    restart: unless-stopped
+    depends_on:
+      ai-db:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+    environment:
+      NOVATASK_INTERNAL_BASE_URL: ${NOVATASK_INTERNAL_BASE_URL:-http://host.docker.internal:8080}
+      NOVATASK_INTERNAL_API_KEY: ${NOVATASK_INTERNAL_API_KEY:-change-me}
+      NOVATASK_INTERNAL_SERVICE_NAME: ${NOVATASK_INTERNAL_SERVICE_NAME:-novatask-ai-service}
+      CHAT_PROVIDER_DEFAULT: ${CHAT_PROVIDER_DEFAULT:-ollama}
+      EMBEDDING_PROVIDER: ${EMBEDDING_PROVIDER:-ollama}
+      CHAT_MODEL_FAST: ${CHAT_MODEL_FAST:-qwen3:8b}
+      CHAT_MODEL_REASONING: ${CHAT_MODEL_REASONING:-qwen3:8b}
+      EMBEDDING_MODEL: ${EMBEDDING_MODEL:-nomic-embed-text}
+      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://host.docker.internal:11434}
+      NVIDIA_BASE_URL: ${NVIDIA_BASE_URL:-https://integrate.api.nvidia.com/v1}
+      NVIDIA_API_KEY: ${NVIDIA_API_KEY:-}
+      DATABASE_URL: postgresql+psycopg://${AI_POSTGRES_USER:-novatask}:${AI_POSTGRES_PASSWORD:-novatask}@ai-db:5432/${AI_POSTGRES_DB:-novatask_ai}
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      KAFKA_TOPIC_DOMAIN_EVENTS: ${KAFKA_TOPIC_DOMAIN_EVENTS:-novatask.domain-events.v1}
+      MAX_CHUNK_TOKENS: ${MAX_CHUNK_TOKENS:-512}
+      SEARCH_TOP_K: ${SEARCH_TOP_K:-8}
+      AUTO_CREATE_SCHEMA: ${AUTO_CREATE_SCHEMA:-true}
+      VALIDATE_PROVIDER_MODELS_ON_STARTUP: ${VALIDATE_PROVIDER_MODELS_ON_STARTUP:-false}
+    ports:
+      - "${AI_API_PORT:-8081}:8081"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    networks:
+      - novatask-ai-dev
+
+  ai-events:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: novatask-ai-events
+    restart: unless-stopped
+    command: ["python", "-m", "app.events.runner"]
+    depends_on:
+      ai-db:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+    environment:
+      NOVATASK_INTERNAL_BASE_URL: ${NOVATASK_INTERNAL_BASE_URL:-http://host.docker.internal:8080}
+      NOVATASK_INTERNAL_API_KEY: ${NOVATASK_INTERNAL_API_KEY:-change-me}
+      NOVATASK_INTERNAL_SERVICE_NAME: ${NOVATASK_INTERNAL_SERVICE_NAME:-novatask-ai-service}
+      CHAT_PROVIDER_DEFAULT: ${CHAT_PROVIDER_DEFAULT:-ollama}
+      EMBEDDING_PROVIDER: ${EMBEDDING_PROVIDER:-ollama}
+      CHAT_MODEL_FAST: ${CHAT_MODEL_FAST:-qwen3:8b}
+      CHAT_MODEL_REASONING: ${CHAT_MODEL_REASONING:-qwen3:8b}
+      EMBEDDING_MODEL: ${EMBEDDING_MODEL:-nomic-embed-text}
+      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://host.docker.internal:11434}
+      NVIDIA_BASE_URL: ${NVIDIA_BASE_URL:-https://integrate.api.nvidia.com/v1}
+      NVIDIA_API_KEY: ${NVIDIA_API_KEY:-}
+      DATABASE_URL: postgresql+psycopg://${AI_POSTGRES_USER:-novatask}:${AI_POSTGRES_PASSWORD:-novatask}@ai-db:5432/${AI_POSTGRES_DB:-novatask_ai}
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      KAFKA_TOPIC_DOMAIN_EVENTS: ${KAFKA_TOPIC_DOMAIN_EVENTS:-novatask.domain-events.v1}
+      MAX_CHUNK_TOKENS: ${MAX_CHUNK_TOKENS:-512}
+      SEARCH_TOP_K: ${SEARCH_TOP_K:-8}
+      AUTO_CREATE_SCHEMA: "false"
+      VALIDATE_PROVIDER_MODELS_ON_STARTUP: ${VALIDATE_PROVIDER_MODELS_ON_STARTUP:-false}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    networks:
+      - novatask-ai-dev
+
+volumes:
+  ai_postgres_data:
+
+networks:
+  novatask-ai-dev:
+    driver: bridge
