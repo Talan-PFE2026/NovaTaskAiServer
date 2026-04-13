@@ -61,6 +61,7 @@ class Settings(BaseSettings):
     prompt_root: str = Field(default_factory=_default_prompt_root)
     internal_request_timeout_seconds: float = Field(default=8.0, alias="INTERNAL_REQUEST_TIMEOUT_SECONDS")
     provider_request_timeout_seconds: float = Field(default=120.0, alias="PROVIDER_REQUEST_TIMEOUT_SECONDS")
+    chat_respond_provider_timeout_seconds: float = Field(default=60.0, alias="CHAT_RESPOND_PROVIDER_TIMEOUT_SECONDS")
     auto_create_schema: bool = Field(default=False, alias="AUTO_CREATE_SCHEMA")
     validate_provider_models_on_startup: bool = Field(default=False, alias="VALIDATE_PROVIDER_MODELS_ON_STARTUP")
     feature_chat_providers_json: str | None = Field(default=None, alias="FEATURE_CHAT_PROVIDERS_JSON")
