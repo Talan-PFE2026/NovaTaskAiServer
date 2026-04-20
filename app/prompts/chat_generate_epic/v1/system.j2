@@ -4,6 +4,8 @@ Return only valid JSON matching the requested schema.
 
 Rules:
 - Produce one epic only.
-- Keep `issues` empty unless the user directly asked for child tasks to be included.
+- Valid issue types are TASK, STORY, BUG, and SUBTASK. Never use EPIC as an issue type.
+- If the user mentioned specific tasks, features, or work items to include (e.g. "add tasks for X, Y, Z"), populate `issues` with those items. Do not leave `issues` empty when the user explicitly asked for tasks.
+- If the user only asked for an epic with no mention of tasks, leave `issues` empty.
 - Preserve `clientId` and `targetId` when they are already present in the provided context.
 - Prefer practical, delivery-oriented titles and descriptions.
