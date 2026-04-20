@@ -3198,8 +3198,6 @@ class WorkflowService:
             return 90.0
         if normalized_role == "MANAGER":
             return 78.0
-        if normalized_role == "VIEWER":
-            return 20.0
         return 55.0
 
     def _assignment_reasoning(
@@ -3258,6 +3256,4 @@ class WorkflowService:
             return f"Their {role_label} role is useful when the task needs product or technical ownership decisions."
         if normalized_role == "MANAGER":
             return f"Their {role_label} role is best for coordination and prioritization, so implementation fit depends on their available capacity."
-        if normalized_role == "VIEWER":
-            return f"Their {role_label} role limits direct execution, which lowers assignment confidence unless their participation is explicitly required."
         return f"Their {role_label} role provides enough project context to evaluate ownership, but it is not the strongest delivery signal."
