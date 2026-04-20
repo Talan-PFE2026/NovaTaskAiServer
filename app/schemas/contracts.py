@@ -177,7 +177,7 @@ class BacklogPlanIssueDraftDto(NovaTaskBaseModel):
     target_id: str | None = None
     title: str
     description: str | None = None
-    type: str = "TASK"
+    type: Literal["TASK", "STORY", "BUG", "SUBTASK"] = "TASK"
     priority: str = "MEDIUM"
     story_points: int | None = None
     acceptance_criteria: list[str] = Field(default_factory=list)
