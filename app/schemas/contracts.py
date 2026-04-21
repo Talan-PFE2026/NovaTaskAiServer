@@ -20,6 +20,7 @@ FeatureName = Literal[
     "intake-triage",
     "intake-form-draft",
     "sprint-summary",
+    "sprint-report",
     "project-draft",
     "project-copilot",
     "issue-draft",
@@ -118,6 +119,38 @@ class AssignmentSuggestionRequest(NovaTaskBaseModel):
 class SprintSummaryRequest(NovaTaskBaseModel):
     sprint_id: str | None = None
     audience: Literal["TEAM", "MANAGER"]
+
+
+class SprintReportMemberMetricDto(NovaTaskBaseModel):
+    user_id: str
+    display_name: str
+    completed_issues: int | None = None
+    carried_over_issues: int | None = None
+    completed_story_points: int | None = None
+    carried_over_story_points: int | None = None
+
+
+class SprintReportMetricsDto(NovaTaskBaseModel):
+    total_issues: int | None = None
+    completed_issues: int | None = None
+    carried_over_issues: int | None = None
+    completion_rate: Decimal | None = None
+    planned_story_points: int | None = None
+    completed_story_points: int | None = None
+    carried_over_story_points: int | None = None
+    story_points_completion_rate: Decimal | None = None
+    total_estimated_minutes: int | None = None
+    total_logged_minutes: int | None = None
+    blocked_issue_count: int | None = None
+    high_priority_carry_over_count: int | None = None
+    unique_assignee_count: int | None = None
+    carried_over_issue_titles: list[str] = Field(default_factory=list)
+    member_summaries: list[SprintReportMemberMetricDto] = Field(default_factory=list)
+
+
+class SprintReportRequest(NovaTaskBaseModel):
+    sprint_id: str | None = None
+    metrics: SprintReportMetricsDto
 
 
 class IntakeTriageRequest(NovaTaskBaseModel):
@@ -433,6 +466,14 @@ class SprintSummaryDto(NovaTaskBaseModel):
     blockers: list[str] = Field(default_factory=list)
     risks: list[str] = Field(default_factory=list)
     next_actions: list[str] = Field(default_factory=list)
+
+
+class SprintReportNarrativeDto(NovaTaskBaseModel):
+    headline: str
+    executive_summary: str
+    delivery_highlights: list[str] = Field(default_factory=list)
+    blockers_and_risks: list[str] = Field(default_factory=list)
+    recommendations: list[str] = Field(default_factory=list)
 
 
 class IntakeFormDraftFieldDto(NovaTaskBaseModel):
