@@ -23,6 +23,7 @@ FeatureName = Literal[
     "project-draft",
     "project-copilot",
     "issue-draft",
+    "story-point-estimate",
 ]
 ProviderName = Literal["ollama", "nvidia"]
 
@@ -803,3 +804,15 @@ class DomainEventDto(NovaTaskBaseModel):
     aggregate_id: str
     actor_id: str | None = None
     payload: dict[str, Any] = Field(default_factory=dict)
+
+
+class StoryPointEstimateRequest(NovaTaskBaseModel):
+    title: str = Field(..., description="Story title")
+    description: str | None = Field(None, description="Optional story description")
+    acceptance_criteria: str | None = Field(None, description="Optional acceptance criteria")
+
+
+class StoryPointEstimateResultDto(NovaTaskBaseModel):
+    estimated_points: int = Field(..., description="Estimated story points (Fibonacci: 1,2,3,5,8,13,21)")
+    reasoning: str = Field(..., description="Reasoning behind the estimation")
+    confidence: Literal["LOW", "MEDIUM", "HIGH"] = Field(..., description="Confidence level of the estimation")

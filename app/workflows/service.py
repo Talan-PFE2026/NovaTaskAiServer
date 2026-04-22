@@ -64,6 +64,8 @@ from app.schemas.contracts import (
     SprintLiteDto,
     SprintSummaryDto,
     SprintSummaryRequest,
+    StoryPointEstimateRequest,
+    StoryPointEstimateResultDto,
 )
 
 SchemaT = TypeVar("SchemaT", bound=BaseModel)
@@ -374,7 +376,7 @@ class WorkflowService:
         compact_payload = self._compact_chat_payload(request.payload)
         compact_request = request.model_copy(update={"payload": compact_payload})
         started_at = perf_counter()
-        initial_resolved = self.provider_registry.resolve_chat_model("chat-respond", "fast")
+        initial_resolved = self.provider_registry.resolve_chat_model("chat-respond", "reasoning")
         resolved = initial_resolved
         logger.info(
             "AI workflow started feature=%s request_id=%s project_id=%s actor_id=%s provider=%s model=%s",
@@ -1159,7 +1161,7 @@ class WorkflowService:
             planner_context=planner_context,
             force_intent=force_intent,
         )
-        default_resolved = self.provider_registry.resolve_chat_model("chat-respond", "fast")
+        default_resolved = self.provider_registry.resolve_chat_model("chat-respond", "reasoning")
 
         if intent.intent == "OFF_TOPIC":
             return ChatWorkflowOutcome(
@@ -1289,7 +1291,7 @@ class WorkflowService:
         except ServiceError as exc:
             if self._should_surface_provider_failure(exc):
                 raise
-            resolved = self.provider_registry.resolve_chat_model("chat-respond", "fast")
+            resolved = self.provider_registry.resolve_chat_model("chat-respond", "reasoning")
             return "I couldn't look that up right now. Try rephrasing or ask something more specific about the project.", resolved
 
     def _generate_sprint_proposal(
@@ -1315,7 +1317,7 @@ class WorkflowService:
         except ServiceError as exc:
             if self._should_surface_provider_failure(exc):
                 raise
-            resolved = self.provider_registry.resolve_chat_model("chat-respond", "fast")
+            resolved = self.provider_registry.resolve_chat_model("chat-respond", "reasoning")
             sprint = self._fallback_sprint_draft(request.payload.message, planner_context, request.payload.current_draft)
             warnings.append("The AI had trouble generating the sprint and used a simplified fallback. Review it carefully.")
         return ProposalOutcome(
@@ -1352,7 +1354,7 @@ class WorkflowService:
         except ServiceError as exc:
             if self._should_surface_provider_failure(exc):
                 raise
-            resolved = self.provider_registry.resolve_chat_model("chat-respond", "fast")
+            resolved = self.provider_registry.resolve_chat_model("chat-respond", "reasoning")
             epic = self._fallback_epic_draft(request.payload.message, planner_context, request.payload.current_draft)
             used_fallback = True
             warnings.append("The AI had trouble generating the epic and used a simplified fallback. Review it carefully.")
@@ -1421,7 +1423,7 @@ class WorkflowService:
         except ServiceError as exc:
             if self._should_surface_provider_failure(exc):
                 raise
-            resolved = self.provider_registry.resolve_chat_model("chat-respond", "fast")
+            resolved = self.provider_registry.resolve_chat_model("chat-respond", "reasoning")
             issues = BacklogPlanIssueListDto(issues=self._fallback_task_list(request.payload.message, target_epic))
             warnings.append("The AI had trouble generating tasks and used simplified placeholders. Review them carefully.")
         if target_epic:
@@ -1479,7 +1481,7 @@ class WorkflowService:
         except ServiceError as exc:
             if self._should_surface_provider_failure(exc):
                 raise
-            resolved = self.provider_registry.resolve_chat_model("chat-respond", "fast")
+            resolved = self.provider_registry.resolve_chat_model("chat-respond", "reasoning")
             subtasks = BacklogPlanSubtaskListDto(subtasks=self._fallback_subtask_list(target_issue))
             warnings.append("The AI had trouble generating subtasks and used simplified placeholders.")
         updated_issue = target_issue.model_copy(update={"subtasks": subtasks.subtasks})
@@ -1530,6 +1532,7 @@ class WorkflowService:
                     context={
                         "section_type": "SPRINT",
                         "message": request.payload.message,
+                        "conversation": [turn.as_dict() for turn in request.payload.conversation[-4:]],
                         "current_section": current_draft.sprint.as_dict(),
                         "current_draft": current_draft.as_dict(),
                         "planner_context": planner_context.as_dict(),
@@ -1539,7 +1542,7 @@ class WorkflowService:
             except ServiceError as exc:
                 if self._should_surface_provider_failure(exc):
                     raise
-                resolved = self.provider_registry.resolve_chat_model("chat-respond", "fast")
+                resolved = self.provider_registry.resolve_chat_model("chat-respond", "reasoning")
                 sprint = self._fallback_sprint_draft(request.payload.message, planner_context, current_draft)
                 warnings.append("The AI had trouble revising the sprint and used a simplified fallback.")
             return ProposalOutcome(
@@ -1563,6 +1566,7 @@ class WorkflowService:
                         context={
                             "section_type": "EPIC",
                             "message": request.payload.message,
+                            "conversation": [turn.as_dict() for turn in request.payload.conversation[-4:]],
                             "current_section": target_epic.as_dict(),
                             "current_draft": current_draft.as_dict(),
                             "planner_context": planner_context.as_dict(),
@@ -1572,7 +1576,7 @@ class WorkflowService:
                 except ServiceError as exc:
                     if self._should_surface_provider_failure(exc):
                         raise
-                    resolved = self.provider_registry.resolve_chat_model("chat-respond", "fast")
+                    resolved = self.provider_registry.resolve_chat_model("chat-respond", "reasoning")
                     epic = self._fallback_epic_draft(request.payload.message, planner_context, current_draft)
                     warnings.append("The AI had trouble revising the epic and used a simplified fallback.")
                 return ProposalOutcome(
@@ -1597,6 +1601,7 @@ class WorkflowService:
                             context={
                                 "section_type": "SUBTASK",
                                 "message": request.payload.message,
+                                "conversation": [turn.as_dict() for turn in request.payload.conversation[-4:]],
                                 "current_section": target_issue.as_dict(),
                                 "current_draft": current_draft.as_dict(),
                                 "planner_context": planner_context.as_dict(),
@@ -1606,7 +1611,7 @@ class WorkflowService:
                     except ServiceError as exc:
                         if self._should_surface_provider_failure(exc):
                             raise
-                        resolved = self.provider_registry.resolve_chat_model("chat-respond", "fast")
+                        resolved = self.provider_registry.resolve_chat_model("chat-respond", "reasoning")
                         subtasks = BacklogPlanSubtaskListDto(subtasks=self._fallback_subtask_list(target_issue))
                         warnings.append("The AI had trouble revising subtasks and used simplified placeholders.")
                     revised_issue = target_issue.model_copy(update={"subtasks": subtasks.subtasks})
@@ -1619,6 +1624,7 @@ class WorkflowService:
                             context={
                                 "section_type": "TASK",
                                 "message": request.payload.message,
+                                "conversation": [turn.as_dict() for turn in request.payload.conversation[-4:]],
                                 "current_section": target_issue.as_dict(),
                                 "current_draft": current_draft.as_dict(),
                                 "planner_context": planner_context.as_dict(),
@@ -1628,7 +1634,7 @@ class WorkflowService:
                     except ServiceError as exc:
                         if self._should_surface_provider_failure(exc):
                             raise
-                        resolved = self.provider_registry.resolve_chat_model("chat-respond", "fast")
+                        resolved = self.provider_registry.resolve_chat_model("chat-respond", "reasoning")
                         revised_issue = self._fallback_issue_revision(request.payload.message, target_issue)
                         warnings.append("The AI had trouble revising the task and used a simplified fallback.")
                 if target_epic:
@@ -2087,8 +2093,6 @@ class WorkflowService:
         planner_context: AiPlannerContextDto,
         label: str,
     ) -> str:
-        if request.payload.current_draft and request.payload.current_draft.summary:
-            return request.payload.current_draft.summary
         message = self._trim_text(request.payload.message, 140) or planner_context.name
         return f"{label}: {message}"
 
@@ -3257,3 +3261,25 @@ class WorkflowService:
         if normalized_role == "MANAGER":
             return f"Their {role_label} role is best for coordination and prioritization, so implementation fit depends on their available capacity."
         return f"Their {role_label} role provides enough project context to evaluate ownership, but it is not the strongest delivery signal."
+
+    def execute_story_point_estimate(
+        self,
+        db: Session,
+        request: AiExecuteRequest[StoryPointEstimateRequest],
+    ) -> AiExecuteResponse[StoryPointEstimateResultDto]:
+        return self._execute_structured(
+            db,
+            request,
+            response_model=StoryPointEstimateResultDto,
+            plan=FeaturePlan(
+                feature="story-point-estimate",
+                prompt_feature="story_point_estimate",
+                prompt_version="v1",
+                model_tier="fast",
+                entity_type="STORY",
+                fallback_model_tiers=("reasoning",),
+                max_output_tokens=220,
+            ),
+            prompt_context={"story": request.payload},
+            entity_id=request.request_id,
+        )

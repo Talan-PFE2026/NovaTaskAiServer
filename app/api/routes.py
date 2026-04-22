@@ -35,6 +35,8 @@ from app.schemas.contracts import (
     PlanReviseRequest,
     SearchQueryRequest,
     SemanticSearchDto,
+    StoryPointEstimateRequest,
+    StoryPointEstimateResultDto,
 )
 from app.tasks.indexing import queue_reindex_project
 
@@ -179,6 +181,15 @@ def intake_form_draft(
 @router.post("/events/index-sync", status_code=status.HTTP_202_ACCEPTED)
 def ingest_domain_event(event: AiIndexSyncEventDto) -> None:
     dispatch_domain_event(event)
+
+
+@router.post("/stories/estimate-points", response_model=AiExecuteResponse[StoryPointEstimateResultDto])
+def story_estimate_points(
+    request: AiExecuteRequest[StoryPointEstimateRequest],
+    db: Annotated[Session, Depends(get_db_session)],
+    runtime: Annotated[ServiceRuntime, Depends(get_service_runtime)],
+) -> AiExecuteResponse[StoryPointEstimateResultDto]:
+    return runtime.workflow_service.execute_story_point_estimate(db, request)
 
 
 @router.post(
