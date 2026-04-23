@@ -80,7 +80,9 @@ class RecordingWorkflowService:
                 issue_id=issue_id,
                 headline="Comment thread summary",
                 summary="The comments mainly discuss validation and deployment timing.",
-                key_points=["Validation", "Deployment timing"],
+                decisions=["Validation approach agreed"],
+                blockers=["Deployment timing is still open"],
+                next_actions=["Confirm the deployment window"],
             ),
         )
 
