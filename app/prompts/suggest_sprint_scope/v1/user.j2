@@ -1,0 +1,24 @@
+Sprint goal: {{ sprint_goal or "none" }}
+Capacity: {{ capacity_target }} pts, already assigned: {{ current_points }} pts, remaining: {{ capacity_target - current_points }} pts.
+{% if velocity_history %}
+Recent velocity: {{ velocity_history | map(attribute='velocity') | join(', ') }} pts.
+{% endif %}
+
+Feasible backlog candidates selected by deterministic checks:
+{% for c in candidates %}
+- id={{ c.id }}, title="{{ c.title }}", type={{ c.type }}, priority={{ c.priority }}, points={{ c.effective_points if c.effective_points is not none else c.story_points }}{{ ', epic="' ~ c.epic_name ~ '"' if c.epic_name else '' }}
+  Deterministic signals: {{ c.deterministic_signals | join('; ') }}
+  {% if c.unblocks %}Unblocks: {{ c.unblocks | join('; ') }}{% endif %}
+{% endfor %}
+
+{% if deterministic_warnings %}
+Planner warnings already computed:
+{% for warning in deterministic_warnings %}
+- {{ warning }}
+{% endfor %}
+{% endif %}
+
+Only choose issues from the candidates above. Use their exact id values.
+Rank the best sprint scope candidates and explain the planning tradeoff. Do not mention capacity math unless it appears in deterministic signals.
+Respond with this exact JSON structure:
+{"headline":"short summary","suggestions":[{"issueId":"id","rank":1,"reasoning":"short reason","alreadyEstimated":true}],"projectedPoints":0,"warnings":[]}

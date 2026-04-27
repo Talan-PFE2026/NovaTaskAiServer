@@ -24,6 +24,8 @@ FeatureName = Literal[
     "project-copilot",
     "issue-draft",
     "story-point-estimate",
+    "estimate-story-points",
+    "suggest-sprint-scope",
 ]
 ProviderName = Literal["ollama", "nvidia"]
 
@@ -123,6 +125,79 @@ class SprintSummaryRequest(NovaTaskBaseModel):
 
 class IntakeTriageRequest(NovaTaskBaseModel):
     submission_id: str | None = None
+
+
+class IssueEstimateInput(NovaTaskBaseModel):
+    id: str
+    title: str
+    description: str | None = None
+    type: str
+
+
+class EstimateSimilarIssue(NovaTaskBaseModel):
+    id: str
+    title: str
+    story_points: int | None = None
+    status: str | None = None
+    sprint_name: str | None = None
+    similarity: float | None = None
+    why_similar: str = ""
+
+
+class EstimateSignals(NovaTaskBaseModel):
+    comparable_count: int = 0
+    history_coverage: str = "NONE"
+    used_fallback_scale: bool = False
+
+
+class IssueEstimate(NovaTaskBaseModel):
+    id: str
+    story_points: int | None = None
+    reasoning: str = ""
+    confidence: Literal["LOW", "MEDIUM", "HIGH"] = "LOW"
+    similar_issues: list[EstimateSimilarIssue] = Field(default_factory=list)
+    signals: EstimateSignals = Field(default_factory=EstimateSignals)
+
+
+class EstimatePointsRequest(NovaTaskBaseModel):
+    issues: list[IssueEstimateInput]
+    estimate_history: list[dict[str, Any]] = Field(default_factory=list)
+
+
+class EstimatePointsResultDto(NovaTaskBaseModel):
+    estimates: list[IssueEstimate]
+
+
+class SuggestSprintScopeRequest(NovaTaskBaseModel):
+    sprint_id: str | None = None
+    sprint_goal: str | None = None
+    capacity_target: int
+    current_points: int = 0
+    velocity_history: list[dict[str, Any]] = Field(default_factory=list)
+    candidates: list[dict[str, Any]] = Field(default_factory=list)
+    member_load: list[dict[str, Any]] = Field(default_factory=list)
+    deterministic_warnings: list[str] = Field(default_factory=list)
+
+
+class ScopeCandidate(NovaTaskBaseModel):
+    issue_id: str
+    title: str | None = None
+    story_points: int | None = None
+    rank: int
+    reasoning: str
+    already_estimated: bool = False
+    deterministic_signals: list[str] = Field(default_factory=list)
+    fit: dict[str, int] | None = None
+    blocked_by: list[str] = Field(default_factory=list)
+    unblocks: list[str] = Field(default_factory=list)
+    selection_source: Literal["DETERMINISTIC_AND_LLM", "DETERMINISTIC_FALLBACK"] = "DETERMINISTIC_AND_LLM"
+
+
+class SuggestSprintScopeResultDto(NovaTaskBaseModel):
+    headline: str
+    suggestions: list[ScopeCandidate]
+    projected_points: int
+    warnings: list[str] = Field(default_factory=list)
 
 
 class IssueSummaryRequest(NovaTaskBaseModel):

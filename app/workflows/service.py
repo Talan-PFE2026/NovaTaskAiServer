@@ -41,6 +41,10 @@ from app.schemas.contracts import (
     EpicLiteDto,
     DraftIssueRequest,
     DraftProjectRequest,
+    EstimateSignals,
+    EstimateSimilarIssue,
+    EstimatePointsRequest,
+    EstimatePointsResultDto,
     FeatureName,
     IntakeFormDraftDto,
     IntakeFormDraftFieldDto,
@@ -48,6 +52,7 @@ from app.schemas.contracts import (
     IntakeTriageDto,
     IntakeTriageRequest,
     IssueDraftDto,
+    IssueEstimate,
     IssueSummaryDto,
     IssueSummaryRequest,
     PlanGenerateRequest,
@@ -66,6 +71,9 @@ from app.schemas.contracts import (
     SprintSummaryRequest,
     StoryPointEstimateRequest,
     StoryPointEstimateResultDto,
+    ScopeCandidate,
+    SuggestSprintScopeRequest,
+    SuggestSprintScopeResultDto,
 )
 
 SchemaT = TypeVar("SchemaT", bound=BaseModel)
@@ -662,6 +670,530 @@ class WorkflowService:
                 entity_type="ISSUE_DRAFT",
             ),
             prompt_context={"project_context": project_snapshot.as_dict()},
+        )
+
+    def execute_estimate_story_points(
+        self,
+        db: Session,
+        request: AiExecuteRequest[EstimatePointsRequest],
+    ) -> AiExecuteResponse[EstimatePointsResultDto]:
+        history = self._normalize_estimate_history(request.payload.estimate_history)
+        issues_data = [
+            {
+                "id": i.id,
+                "title": i.title,
+                "description": i.description or "",
+                "type": i.type,
+                "similar_issues": [
+                    item.model_dump(by_alias=True, mode="json")
+                    for item in self._find_similar_estimate_history(db, request, i, history)
+                ],
+            }
+            for i in request.payload.issues
+        ]
+
+        def transform(model: EstimatePointsResultDto) -> EstimatePointsResultDto:
+            return self._shape_estimate_result(model, request.payload.issues, issues_data)
+
+        return self._execute_structured(
+            db,
+            request,
+            response_model=EstimatePointsResultDto,
+            plan=FeaturePlan(
+                feature="estimate-story-points",
+                prompt_feature="estimate_points",
+                prompt_version="v1",
+                model_tier="reasoning",
+                fallback_model_tiers=("fast",),
+                entity_type="ISSUE",
+                max_output_tokens=2_500,
+            ),
+            prompt_context={"issues": issues_data},
+            result_transform=transform,
+        )
+
+    _ESTIMATE_SCALE = (1, 2, 3, 5, 8, 13, 20)
+
+    @staticmethod
+    def _normalize_estimate_history(raw_history: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        normalized: list[dict[str, Any]] = []
+        for raw in raw_history:
+            story_points = raw.get("storyPoints") if "storyPoints" in raw else raw.get("story_points")
+            try:
+                points = int(story_points) if story_points is not None else None
+            except (TypeError, ValueError):
+                points = None
+            if points is None:
+                continue
+            normalized.append({
+                "id": str(raw.get("id") or ""),
+                "title": str(raw.get("title") or ""),
+                "description": str(raw.get("description") or ""),
+                "type": str(raw.get("type") or "TASK"),
+                "status": raw.get("status"),
+                "priority": raw.get("priority"),
+                "story_points": points,
+                "sprint_name": raw.get("sprintName") or raw.get("sprint_name"),
+            })
+        return [item for item in normalized if item["id"] and item["title"]]
+
+    def _find_similar_estimate_history(
+        self,
+        db: Session,
+        request: AiExecuteRequest[EstimatePointsRequest],
+        issue: Any,
+        history: list[dict[str, Any]],
+    ) -> list[EstimateSimilarIssue]:
+        if not history or not request.project_id:
+            return []
+        history_by_id = {item["id"]: item for item in history}
+        query = " ".join(part for part in [issue.title, issue.description or "", issue.type] if part).strip()
+        similar: list[EstimateSimilarIssue] = []
+        try:
+            retrieval_results = self.retrieval_service.search(
+                db,
+                request.request_id,
+                request.project_id,
+                query,
+                limit=12,
+            )
+        except Exception as exc:  # noqa: BLE001 - estimation should still work when the index is sparse/offline.
+            logger.warning(
+                "Story point comparable search failed; falling back to lexical matching request_id=%s detail=%s",
+                request.request_id,
+                exc,
+            )
+            retrieval_results = []
+
+        for result in retrieval_results:
+            match = history_by_id.get(result.entity_id)
+            if not match or match["id"] == issue.id:
+                continue
+            similar.append(EstimateSimilarIssue(
+                id=match["id"],
+                title=match["title"],
+                story_points=match["story_points"],
+                status=match.get("status"),
+                sprint_name=match.get("sprint_name"),
+                similarity=float(result.score),
+                why_similar=(result.snippet or "Vector search matched issue content.")[:220],
+            ))
+            if len(similar) >= 3:
+                return similar
+
+        if similar:
+            return similar
+        return self._lexical_estimate_matches(issue, history)
+
+    def _lexical_estimate_matches(self, issue: Any, history: list[dict[str, Any]]) -> list[EstimateSimilarIssue]:
+        query_terms = self._token_set(f"{issue.title} {issue.description or ''} {issue.type}")
+        scored: list[tuple[float, dict[str, Any]]] = []
+        for item in history:
+            if item["id"] == issue.id:
+                continue
+            item_terms = self._token_set(f"{item['title']} {item['description']} {item['type']}")
+            if not item_terms:
+                continue
+            overlap = len(query_terms & item_terms)
+            if overlap == 0:
+                continue
+            score = overlap / max(len(query_terms | item_terms), 1)
+            scored.append((score, item))
+        scored.sort(key=lambda row: row[0], reverse=True)
+        return [
+            EstimateSimilarIssue(
+                id=item["id"],
+                title=item["title"],
+                story_points=item["story_points"],
+                status=item.get("status"),
+                sprint_name=item.get("sprint_name"),
+                similarity=round(score, 3),
+                why_similar="Keyword fallback matched issue title/type terms.",
+            )
+            for score, item in scored[:3]
+        ]
+
+    @staticmethod
+    def _token_set(value: str) -> set[str]:
+        return {token for token in re.findall(r"[a-z0-9]{3,}", value.lower()) if token not in {"the", "and", "for", "with"}}
+
+    def _shape_estimate_result(
+        self,
+        model: EstimatePointsResultDto,
+        requested_issues: list[Any],
+        issues_data: list[dict[str, Any]],
+    ) -> EstimatePointsResultDto:
+        model_by_id = {estimate.id: estimate for estimate in model.estimates}
+        evidence_by_id = {
+            issue["id"]: [
+                EstimateSimilarIssue.model_validate(item)
+                for item in issue.get("similar_issues", [])
+            ]
+            for issue in issues_data
+        }
+        estimates: list[IssueEstimate] = []
+        for issue in requested_issues:
+            raw = model_by_id.get(issue.id)
+            evidence = evidence_by_id.get(issue.id, [])
+            comparable_count = len(evidence)
+            story_points = self._normalize_story_points(raw.story_points if raw else None)
+            confidence = self._estimate_confidence(raw.confidence if raw else None, comparable_count)
+            reasoning = (raw.reasoning if raw else "").strip()
+            if not reasoning:
+                reasoning = (
+                    f"Compared with {comparable_count} similar estimated issue(s)."
+                    if comparable_count
+                    else "Low confidence: no comparable estimated issue history was available."
+                )
+            estimates.append(IssueEstimate(
+                id=issue.id,
+                story_points=story_points,
+                reasoning=reasoning,
+                confidence=confidence,
+                similar_issues=evidence,
+                signals=EstimateSignals(
+                    comparable_count=comparable_count,
+                    history_coverage="ENOUGH" if comparable_count >= 3 else "SPARSE" if comparable_count else "NONE",
+                    used_fallback_scale=comparable_count == 0,
+                ),
+            ))
+        return EstimatePointsResultDto(estimates=estimates)
+
+    def _normalize_story_points(self, value: int | None) -> int | None:
+        if value is None:
+            return None
+        try:
+            points = int(value)
+        except (TypeError, ValueError):
+            return None
+        return min(self._ESTIMATE_SCALE, key=lambda allowed: abs(allowed - points))
+
+    @staticmethod
+    def _estimate_confidence(raw_confidence: str | None, comparable_count: int) -> str:
+        normalized = (raw_confidence or "").upper()
+        if comparable_count <= 0:
+            return "LOW"
+        if comparable_count < 3 and normalized == "HIGH":
+            return "MEDIUM"
+        return normalized if normalized in {"LOW", "MEDIUM", "HIGH"} else "MEDIUM"
+
+    _PRIORITY_ORDER = {"HIGHEST": 0, "CRITICAL": 0, "HIGH": 1, "MEDIUM": 2, "LOW": 3, "LOWEST": 4}
+    _PRIORITY_LABELS = {
+        "HIGHEST": "Highest priority",
+        "CRITICAL": "Critical priority",
+        "HIGH": "High priority",
+        "MEDIUM": "Medium priority",
+        "LOW": "Low priority",
+        "LOWEST": "Lowest priority",
+    }
+    _DEFAULT_POINTS = 3
+    _SCOPE_FALLBACK_MODEL = "deterministic-scope-v1"
+
+    @staticmethod
+    def _normalize_scope_candidate(raw: dict[str, Any]) -> dict[str, Any]:
+        story_points = raw.get("storyPoints")
+        try:
+            normalized_points = int(story_points) if story_points is not None else None
+        except (TypeError, ValueError):
+            normalized_points = None
+        effective_points = raw.get("effectivePoints") or raw.get("effective_points") or normalized_points
+        try:
+            normalized_effective_points = int(effective_points) if effective_points is not None else None
+        except (TypeError, ValueError):
+            normalized_effective_points = None
+        deterministic_signals = raw.get("deterministicSignals") or raw.get("deterministic_signals") or []
+        blocked_by = raw.get("blockedBy") or raw.get("blocked_by") or []
+        unblocks = raw.get("unblocks") or []
+        return {
+            "id": str(raw.get("id") or ""),
+            "title": raw.get("title") or "",
+            "type": raw.get("type") or "TASK",
+            "priority": raw.get("priority") or "MEDIUM",
+            "story_points": normalized_points,
+            "effective_points": normalized_effective_points,
+            "epic_name": raw.get("epicName"),
+            "deterministic_signals": [str(signal) for signal in deterministic_signals],
+            "blocked_by": [str(blocker) for blocker in blocked_by],
+            "unblocks": [str(target) for target in unblocks],
+        }
+
+    def execute_suggest_sprint_scope(
+        self,
+        db: Session,
+        request: AiExecuteRequest[SuggestSprintScopeRequest],
+    ) -> AiExecuteResponse[SuggestSprintScopeResultDto]:
+        payload = request.payload
+        remaining = payload.capacity_target - payload.current_points
+        if remaining <= 0:
+            return self._scope_fallback_response(
+                db,
+                request,
+                selected=[],
+                projected_points=payload.current_points,
+                warnings=[*payload.deterministic_warnings, "Sprint is already at capacity."],
+                headline="Sprint is already at capacity",
+            )
+
+        normalized_candidates = [self._normalize_scope_candidate(c) for c in payload.candidates[:10]]
+        if not normalized_candidates:
+            return self._scope_fallback_response(
+                db,
+                request,
+                selected=[],
+                projected_points=payload.current_points,
+                warnings=[*payload.deterministic_warnings, "No backlog candidates available."],
+                headline="No backlog candidates available",
+            )
+
+        candidate_lookup = {c["id"]: c for c in normalized_candidates if c["id"]}
+
+        def transform(model: SuggestSprintScopeResultDto) -> SuggestSprintScopeResultDto:
+            return self._shape_scope_result(
+                model,
+                candidate_lookup=candidate_lookup,
+                remaining=remaining,
+                current_points=payload.current_points,
+                deterministic_warnings=payload.deterministic_warnings,
+            )
+
+        try:
+            return self._execute_structured(
+                db,
+                request,
+                response_model=SuggestSprintScopeResultDto,
+                plan=FeaturePlan(
+                    feature="suggest-sprint-scope",
+                    prompt_feature="suggest_sprint_scope",
+                    prompt_version="v1",
+                    model_tier="reasoning",
+                    fallback_model_tiers=("fast",),
+                    entity_type="SPRINT",
+                    max_output_tokens=1_500,
+                ),
+                prompt_context={
+                    "sprint_goal": payload.sprint_goal,
+                    "capacity_target": payload.capacity_target,
+                    "current_points": payload.current_points,
+                    "velocity_history": payload.velocity_history,
+                    "candidates": normalized_candidates,
+                    "deterministic_warnings": payload.deterministic_warnings,
+                },
+                entity_id=payload.sprint_id,
+                result_transform=transform,
+            )
+        except ServiceError as exc:
+            if not exc.retryable and exc.status_code not in {502, 503, 504}:
+                raise
+            logger.warning(
+                "Sprint scope AI provider failed; returning deterministic priority shortlist request_id=%s detail=%s",
+                request.request_id,
+                exc.detail,
+            )
+            return self._scope_deterministic_fallback(db, request, normalized_candidates, exc)
+
+    def _shape_scope_result(
+        self,
+        model: SuggestSprintScopeResultDto,
+        *,
+        candidate_lookup: dict[str, dict[str, Any]],
+        remaining: int,
+        current_points: int,
+        deterministic_warnings: list[str],
+    ) -> SuggestSprintScopeResultDto:
+        clean: list[ScopeCandidate] = []
+        seen: set[str] = set()
+        total_added = 0
+        for suggestion in model.suggestions:
+            issue_id = suggestion.issue_id
+            if not issue_id or issue_id in seen or issue_id not in candidate_lookup:
+                continue
+            seen.add(issue_id)
+            candidate = candidate_lookup[issue_id]
+            raw_points = candidate.get("story_points")
+            already_estimated = raw_points is not None
+            effective_points = candidate.get("effective_points")
+            if effective_points is None:
+                effective_points = raw_points if already_estimated else self._DEFAULT_POINTS
+            if total_added + effective_points > remaining:
+                continue
+            remaining_before = remaining - total_added
+            total_added += effective_points
+            remaining_after = remaining - total_added
+            reasoning = (suggestion.reasoning or "").strip() or self._PRIORITY_LABELS.get(
+                candidate.get("priority", "MEDIUM"),
+                "Aligned with sprint goal",
+            )
+            deterministic_signals = list(candidate.get("deterministic_signals") or [])
+            fit_signal = f"Fits {effective_points} of {remaining_before} pts remaining"
+            if fit_signal not in deterministic_signals:
+                deterministic_signals.insert(0, fit_signal)
+            clean.append(ScopeCandidate(
+                issue_id=issue_id,
+                title=candidate.get("title") or suggestion.title,
+                story_points=effective_points,
+                rank=len(clean) + 1,
+                reasoning=reasoning,
+                already_estimated=already_estimated,
+                deterministic_signals=deterministic_signals,
+                fit={
+                    "remainingBefore": remaining_before,
+                    "pointsAdded": effective_points,
+                    "remainingAfter": remaining_after,
+                },
+                blocked_by=list(candidate.get("blocked_by") or []),
+                unblocks=list(candidate.get("unblocks") or []),
+                selection_source="DETERMINISTIC_AND_LLM",
+            ))
+
+        warnings = [*deterministic_warnings, *list(model.warnings)]
+        unestimated = sum(1 for c in clean if not c.already_estimated)
+        if unestimated:
+            warnings.append(
+                f"{unestimated} issue(s) lack estimates; assumed {self._DEFAULT_POINTS} pts each."
+            )
+        if not clean:
+            warnings.append("No suggestions fit within remaining capacity.")
+
+        projected_points = current_points + total_added
+        default_headline = (
+            f"Suggested {len(clean)} issue(s) totalling ~{total_added} pts"
+            if clean
+            else "No scope suggestions"
+        )
+        headline = (model.headline or "").strip() or default_headline
+
+        return SuggestSprintScopeResultDto(
+            headline=headline,
+            suggestions=clean,
+            projected_points=projected_points,
+            warnings=warnings,
+        )
+
+    def _scope_deterministic_fallback(
+        self,
+        db: Session,
+        request: AiExecuteRequest[SuggestSprintScopeRequest],
+        normalized_candidates: list[dict[str, Any]],
+        error: ServiceError,
+    ) -> AiExecuteResponse[SuggestSprintScopeResultDto]:
+        payload = request.payload
+        remaining = payload.capacity_target - payload.current_points
+        ordered = sorted(
+            normalized_candidates,
+            key=lambda c: self._PRIORITY_ORDER.get(c.get("priority", "LOW"), 3),
+        )
+        selected: list[ScopeCandidate] = []
+        total_added = 0
+        for c in ordered:
+            raw_points = c.get("story_points")
+            already_estimated = raw_points is not None
+            effective_points = c.get("effective_points")
+            if effective_points is None:
+                effective_points = raw_points if already_estimated else self._DEFAULT_POINTS
+            if total_added + effective_points > remaining:
+                continue
+            remaining_before = remaining - total_added
+            total_added += effective_points
+            remaining_after = remaining - total_added
+            deterministic_signals = list(c.get("deterministic_signals") or [])
+            fit_signal = f"Fits {effective_points} of {remaining_before} pts remaining"
+            if fit_signal not in deterministic_signals:
+                deterministic_signals.insert(0, fit_signal)
+            priority = c.get("priority", "MEDIUM")
+            selected.append(ScopeCandidate(
+                issue_id=c.get("id") or "",
+                title=c.get("title") or None,
+                story_points=effective_points,
+                rank=len(selected) + 1,
+                reasoning=self._PRIORITY_LABELS.get(priority, priority),
+                already_estimated=already_estimated,
+                deterministic_signals=deterministic_signals,
+                fit={
+                    "remainingBefore": remaining_before,
+                    "pointsAdded": effective_points,
+                    "remainingAfter": remaining_after,
+                },
+                blocked_by=list(c.get("blocked_by") or []),
+                unblocks=list(c.get("unblocks") or []),
+                selection_source="DETERMINISTIC_FALLBACK",
+            ))
+
+        warnings = [
+            *payload.deterministic_warnings,
+            "The online AI provider did not answer in time, so NovaTask returned a deterministic priority-ordered shortlist.",
+            error.detail,
+        ]
+        unestimated = sum(1 for c in selected if not c.already_estimated)
+        if unestimated:
+            warnings.append(f"{unestimated} issue(s) lack estimates; assumed {self._DEFAULT_POINTS} pts each.")
+        if not selected:
+            warnings.append("No candidates fit within remaining capacity.")
+
+        headline = (
+            f"Suggested {len(selected)} issue(s) totalling ~{total_added} pts"
+            if selected
+            else "No scope suggestions"
+        )
+        return self._scope_fallback_response(
+            db,
+            request,
+            selected=selected,
+            projected_points=payload.current_points + total_added,
+            warnings=warnings,
+            headline=headline,
+        )
+
+    def _scope_fallback_response(
+        self,
+        db: Session,
+        request: AiExecuteRequest[SuggestSprintScopeRequest],
+        *,
+        selected: list[ScopeCandidate],
+        projected_points: int,
+        warnings: list[str],
+        headline: str,
+    ) -> AiExecuteResponse[SuggestSprintScopeResultDto]:
+        run = AIRun(
+            feature="suggest-sprint-scope",
+            project_id=request.project_id,
+            actor_id=request.actor.user_id,
+            status="READY",
+            provider="nvidia",
+            model=self._SCOPE_FALLBACK_MODEL,
+            prompt_version="v1",
+            completed_at=datetime.now(UTC),
+        )
+        db.add(run)
+        db.flush()
+        suggestion_id = str(uuid4())
+        result = SuggestSprintScopeResultDto(
+            headline=headline,
+            suggestions=selected,
+            projected_points=projected_points,
+            warnings=warnings,
+        )
+        entity_id = request.payload.sprint_id or request.project_id or request.request_id
+        db.add(
+            AISuggestion(
+                id=suggestion_id,
+                run_id=run.id,
+                feature="suggest-sprint-scope",
+                project_id=request.project_id,
+                entity_type="SPRINT",
+                entity_id=entity_id,
+                result_json=result.model_dump(by_alias=True, mode="json"),
+            ),
+        )
+        db.flush()
+        return AiExecuteResponse[SuggestSprintScopeResultDto](
+            suggestion_id=suggestion_id,
+            feature="suggest-sprint-scope",
+            status="READY",
+            provider="nvidia",
+            model=self._SCOPE_FALLBACK_MODEL,
+            prompt_version="v1",
+            warnings=warnings,
+            result=result,
         )
 
     def execute_assignment_suggestion(

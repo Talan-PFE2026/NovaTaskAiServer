@@ -1,0 +1,25 @@
+Estimate story points for the following issues:
+
+{% for issue in issues %}
+- ID: {{ issue.id }}
+  Title: {{ issue.title }}
+  Type: {{ issue.type }}
+  {% if issue.description %}Description: {{ issue.description[:500] }}{% endif %}
+  {% if issue.similar_issues %}
+  Similar estimated issues:
+  {% for similar in issue.similar_issues %}
+  - {{ similar.title }} — {{ similar.story_points }} pts{% if similar.status %}, {{ similar.status }}{% endif %}{% if similar.sprint_name %}, {{ similar.sprint_name }}{% endif %}. Evidence: {{ similar.why_similar[:180] }}
+  {% endfor %}
+  {% else %}
+  Similar estimated issues: none available.
+  {% endif %}
+
+{% endfor %}
+
+For each issue, respond with a JSON object containing an "estimates" array. Each entry must have:
+- "id": the original issue ID (string)
+- "storyPoints": an integer from the Fibonacci scale (1, 2, 3, 5, 8, 13, 20)
+- "reasoning": one short sentence (max 15 words) that names the comparable or signal driving the estimate
+- "confidence": "LOW", "MEDIUM", or "HIGH"
+
+Return the JSON object only, no other text.
