@@ -6,7 +6,13 @@ from typing import Any
 
 from app.core.config import Settings
 from app.llm.base import ChatModel, EmbeddingModel
-from app.llm.providers import NvidiaChatModel, OllamaChatModel, OllamaEmbeddingModel
+from app.llm.providers import (
+    CloudflareWorkersAIChatModel,
+    GroqChatModel,
+    NvidiaChatModel,
+    OllamaChatModel,
+    OllamaEmbeddingModel,
+)
 
 
 @dataclass(slots=True)
@@ -29,6 +35,8 @@ class ProviderRegistry:
         self._chat_models: dict[str, ChatModel] = {
             "ollama": OllamaChatModel(settings),
             "nvidia": NvidiaChatModel(settings),
+            "groq": GroqChatModel(settings),
+            "cloudflare": CloudflareWorkersAIChatModel(settings),
         }
         self._embedding_models: dict[str, EmbeddingModel] = {
             "ollama": OllamaEmbeddingModel(settings),

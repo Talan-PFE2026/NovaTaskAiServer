@@ -1,7 +1,10 @@
 from app.schemas.contracts import (
     AiActorDto,
+    BacklogPlanEpicDraftDto,
+    BacklogPlanIssueDraftDto,
     AiExecuteRequest,
     EstimatePointsRequest,
+    SuggestSprintScopeResultDto,
     SuggestSprintScopeRequest,
 )
 
@@ -77,3 +80,85 @@ def test_suggest_sprint_scope_contract_accepts_spring_payload_aliases() -> None:
     assert dumped["payload"]["sprintId"] == "sprint-1"
     assert dumped["payload"]["capacityTarget"] == 20
     assert dumped["payload"]["currentPoints"] == 8
+
+
+def test_suggest_sprint_scope_contract_treats_null_dependency_lists_as_empty() -> None:
+    result = SuggestSprintScopeResultDto.model_validate(
+        {
+            "headline": "Suggested 1 issue",
+            "projectedPoints": 13,
+            "warnings": [],
+            "suggestions": [
+                {
+                    "issueId": "issue-2",
+                    "title": "Add carryover preview",
+                    "storyPoints": 5,
+                    "rank": 1,
+                    "reasoning": "Fits the sprint goal.",
+                    "deterministicSignals": None,
+                    "blockedBy": None,
+                    "unblocks": None,
+                }
+            ],
+        }
+    )
+
+    candidate = result.suggestions[0]
+    assert candidate.deterministic_signals == []
+    assert candidate.blocked_by == []
+    assert candidate.unblocks == []
+
+
+def test_backlog_plan_contract_generates_missing_client_ids_for_ai_drafts() -> None:
+    epic = BacklogPlanEpicDraftDto.model_validate(
+        {
+            "title": "Admin analytics",
+            "description": "Improve admin insight workflows.",
+            "issues": [
+                {
+                    "title": "User Management",
+                    "description": "Create user administration screens.",
+                    "type": "TASK",
+                    "priority": "HIGH",
+                    "acceptanceCriteria": [],
+                    "subtasks": [
+                        {
+                            "title": "Wire table filters",
+                            "type": "SUBTASK",
+                        }
+                    ],
+                },
+                {
+                    "title": "Audit Logs",
+                    "description": "Expose audit trail filters.",
+                    "type": "TASK",
+                    "priority": "MEDIUM",
+                    "acceptanceCriteria": [],
+                    "subtasks": [],
+                },
+            ],
+        }
+    )
+
+    assert epic.client_id.startswith("epic-")
+    assert all(issue.client_id.startswith("issue-") for issue in epic.issues)
+    assert epic.issues[0].subtasks[0].client_id.startswith("issue-")
+
+
+def test_backlog_plan_contract_preserves_existing_client_ids() -> None:
+    issue = BacklogPlanIssueDraftDto.model_validate(
+        {
+            "clientId": "issue-existing-1",
+            "title": "Keep generated id",
+            "subtasks": [
+                {
+                    "clientId": "subtask-existing-1",
+                    "title": "Keep subtask id",
+                    "type": "SUBTASK",
+                }
+            ],
+        }
+    )
+
+    assert issue.client_id == "issue-existing-1"
+    assert issue.subtasks[0].client_id == "subtask-existing-1"

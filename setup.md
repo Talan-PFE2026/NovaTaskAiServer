@@ -19,11 +19,6 @@ This split is important:
 - the host-local AI API reads `NovaTaskAIService/.env`
 - `docker-compose.dev.yml` also uses the same `.env`, then overrides the few container-only addresses internally
 
-For Postman testing, use the single shared collection that lives in the backend repo:
-
-- `NovaTaskBackend/postman/NovaTask.postman_collection.json`
-- `NovaTaskBackend/postman/NovaTask.postman_environment.json`
-
 ## Files You Need
 
 ### `NovaTaskAIService/.env`
@@ -55,9 +50,24 @@ Supported alternative for NVIDIA chat:
 - `EMBEDDING_PROVIDER=ollama`
 - `EMBEDDING_MODEL=nomic-embed-text`
 
+Supported opt-in alternative for Groq chat:
+
+- `GROQ_BASE_URL=https://api.groq.com/openai/v1`
+- `GROQ_API_KEY=<your key>`
+- recommended feature override: `FEATURE_CHAT_PROVIDERS_JSON={"chat-respond":{"provider":"groq","fast_model":"llama-3.1-8b-instant","reasoning_model":"llama-3.3-70b-versatile"}}`
+- optional full switch: `CHAT_PROVIDER_DEFAULT=groq`
+
+Supported opt-in alternative for Cloudflare Workers AI chat:
+
+- `CLOUDFLARE_WORKERS_AI_BASE_URL=https://api.cloudflare.com/client/v4/accounts`
+- `CLOUDFLARE_ACCOUNT_ID=<your account id>`
+- `CLOUDFLARE_API_TOKEN=<your Workers AI token>`
+- recommended feature override: `FEATURE_CHAT_PROVIDERS_JSON={"chat-respond":{"provider":"cloudflare","fast_model":"@cf/meta/llama-4-scout-17b-16e-instruct","reasoning_model":"@cf/meta/llama-4-scout-17b-16e-instruct"}}`
+- optional full switch: `CHAT_PROVIDER_DEFAULT=cloudflare`
+
 Important:
 
-- Ollama still needs to be running because embeddings use Ollama even when chat uses NVIDIA
+- Ollama still needs to be running because embeddings use Ollama even when chat uses NVIDIA, Groq, or Cloudflare
 - `docker-compose.dev.yml` reuses the same `.env` for shared settings like models, keys, and timeouts
 - the compose file overrides container-only values such as:
 - `NOVATASK_INTERNAL_BASE_URL=http://host.docker.internal:8080`
@@ -145,6 +155,23 @@ EMBEDDING_MODEL=nomic-embed-text
 OLLAMA_BASE_URL=http://localhost:11434
 ```
 
+Groq feature-override alternative:
+
+```env
+GROQ_BASE_URL=https://api.groq.com/openai/v1
+GROQ_API_KEY=your-groq-key
+FEATURE_CHAT_PROVIDERS_JSON={"chat-respond":{"provider":"groq","fast_model":"llama-3.1-8b-instant","reasoning_model":"llama-3.3-70b-versatile"},"project-copilot":{"provider":"groq","fast_model":"llama-3.1-8b-instant","reasoning_model":"llama-3.3-70b-versatile"}}
+```
+
+Cloudflare Workers AI feature-override alternative:
+
+```env
+CLOUDFLARE_WORKERS_AI_BASE_URL=https://api.cloudflare.com/client/v4/accounts
+CLOUDFLARE_ACCOUNT_ID=your-cloudflare-account-id
+CLOUDFLARE_API_TOKEN=your-workers-ai-token
+FEATURE_CHAT_PROVIDERS_JSON={"chat-respond":{"provider":"cloudflare","fast_model":"@cf/meta/llama-4-scout-17b-16e-instruct","reasoning_model":"@cf/meta/llama-4-scout-17b-16e-instruct"},"project-copilot":{"provider":"cloudflare","fast_model":"@cf/meta/llama-4-scout-17b-16e-instruct","reasoning_model":"@cf/meta/llama-4-scout-17b-16e-instruct"}}
+```
+
 ## 2. Install Python Dependencies
 
 If the virtual environment is not ready:
@@ -221,94 +248,6 @@ Check that both services are reachable:
 
 - backend docs: `http://localhost:8080/v3/api-docs`
 - AI docs: `http://localhost:8081/docs`
-
-## 9. Test with Postman
-
-Import these files into Postman:
-
-- `D:\work\pfe\project\NovaTaskBackend\postman\NovaTask.postman_collection.json`
-- `D:\work\pfe\project\NovaTaskBackend\postman\NovaTask.postman_environment.json`
-
-Use the `NovaTask Local` environment for both:
-
-- the public Spring workflow
-- the direct internal AI-service debug requests under `AI > AI Service (Internal)`
-
-The default values already target the seeded `Atlas Commerce Platform` data by name.
-The shared Postman environment now includes dedicated chat variables:
-
-- `chat_session_id`
-- `ai_chat_session_title`
-- `ai_clarify_message`
-- `ai_chat_message`
-- `ai_full_plan_message`
-- `ai_chat_current_draft_json`
-
-`ai_chat_message` now defaults to a fast sprint-scoped prompt so the public Spring flow works within the backend timeout more reliably.
-Use `ai_full_plan_message` when you explicitly want to test the slower full-plan path.
-If you switch chat to NVIDIA, restart the AI API after updating `NovaTaskAIService/.env`.
-
-### Spring end-to-end flow
-
-Run these requests in order from the backend collection:
-
-1. `Auth > Login`
-2. `AI > Load Seeded Reference Context`
-3. `AI > Create Chat Session`
-4. `AI > Send Chat Message`
-5. `AI > Get Chat Session` if you want to inspect the saved transcript and merged draft
-6. `AI > Update Chat Draft` if you want to patch the current draft manually
-7. `AI > Approve Chat Session`
-8. `AI > Apply Chat Session`
-9. `AI > Comment Summary`
-10. `AI > Semantic Search Reindex`
-11. wait a few seconds
-12. `AI > Semantic Search`
-
-Recommended seeded-message examples:
-
-- sprint-only: `Create a sprint for refund operations next week`
-- epic-only: `Create an epic for refund queue dashboard reliability`
-- full plan: `{{ai_full_plan_message}}`
-
-What you should see:
-
-- `Load Seeded Reference Context`: HTTP `200 OK` and Postman should populate `project_id`, `epic_id`, `sprint_id`, and `issue_id`
-- `Create Chat Session`: HTTP `201 Created` and Postman should store `chat_session_id`
-- `Send Chat Message`: HTTP `200 OK`; clarification turns return `proposal=null`, while draftable turns populate `ai_chat_current_draft_json` and `ai_plan_draft_json`
-- `Get Chat Session`: HTTP `200 OK` with saved messages, revisions, and `currentDraft`
-- `Update Chat Draft`: HTTP `200 OK` and the returned session should reflect the patched draft
-- `Approve Chat Session`: HTTP `200 OK` and the returned session status should be `APPROVED`
-- `Apply Chat Session`: HTTP `200 OK` and the returned session should include an `APPLIED` or `FAILED` apply run
-- `Comment Summary`: HTTP `200 OK`, `status=READY`, and a summary for the seeded refund dashboard issue
-- direct AI smoke with NVIDIA should show `provider=nvidia` and `model=deepseek-ai/deepseek-v3.1-terminus`
-- `Semantic Search Reindex`: HTTP `202 Accepted`
-- `Semantic Search`: HTTP `200 OK`, `status=READY`, and ranked results for `refund queue dashboard`
-
-### Direct AI-service flow
-
-Run these requests in order from the same shared collection:
-
-1. `Auth > Login`
-2. `AI > Load Seeded Reference Context`
-3. `AI > AI Service (Internal) > Chat Respond - Clarify`
-4. `AI > AI Service (Internal) > Chat Respond - Scoped Draft`
-5. `AI > AI Service (Internal) > Chat Respond - Revise Current Draft`
-6. `AI > AI Service (Internal) > Comment Summary`
-7. `AI > AI Service (Internal) > Semantic Search`
-8. `AI > AI Service (Internal) > Semantic Search Reindex`
-
-What you should see:
-
-- `Chat Respond - Clarify`: HTTP `200 OK`, `intent=CLARIFY_REQUIREMENTS`, and `proposal=null`
-- `Chat Respond - Scoped Draft`: HTTP `200 OK` and `result.proposal` populated when the prompt is draftable
-- `Chat Respond - Revise Current Draft`: HTTP `200 OK` and the stored draft JSON should update from `ai_chat_current_draft_json`
-- `Comment Summary`: HTTP `200 OK` with `feature=comment-summary`
-- `Semantic Search`: HTTP `200 OK` with ranked semantic results from the pgvector index
-- `Semantic Search Reindex`: HTTP `202 Accepted`
-
-If you changed `NOVATASK_INBOUND_API_KEY` away from `change-me`, update `internal_service_key` in the shared Postman environment to match.
-If you want to run the full-plan prompt through the public Spring API, you may need to increase `AI_SERVICE_TIMEOUT_MS` in `NovaTaskBackend/.env` above `60000` and restart the backend.
 
 ## Notes
 

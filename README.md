@@ -56,6 +56,27 @@ EMBEDDING_MODEL=nomic-embed-text
 OLLAMA_BASE_URL=http://localhost:11434
 ```
 
+For a safer Groq trial, keep `CHAT_PROVIDER_DEFAULT` unchanged and route only selected features:
+
+```env
+GROQ_BASE_URL=https://api.groq.com/openai/v1
+GROQ_API_KEY=your-groq-key
+FEATURE_CHAT_PROVIDERS_JSON={"chat-respond":{"provider":"groq","fast_model":"llama-3.1-8b-instant","reasoning_model":"llama-3.3-70b-versatile"},"project-copilot":{"provider":"groq","fast_model":"llama-3.1-8b-instant","reasoning_model":"llama-3.3-70b-versatile"}}
+```
+
+To switch all chat features to Groq, set `CHAT_PROVIDER_DEFAULT=groq` and use the same fast/reasoning model names above.
+
+For Cloudflare Workers AI, use the Cloudflare model id with the `@cf/` prefix:
+
+```env
+CLOUDFLARE_WORKERS_AI_BASE_URL=https://api.cloudflare.com/client/v4/accounts
+CLOUDFLARE_ACCOUNT_ID=your-cloudflare-account-id
+CLOUDFLARE_API_TOKEN=your-workers-ai-token
+FEATURE_CHAT_PROVIDERS_JSON={"chat-respond":{"provider":"cloudflare","fast_model":"@cf/meta/llama-4-scout-17b-16e-instruct","reasoning_model":"@cf/meta/llama-4-scout-17b-16e-instruct"},"project-copilot":{"provider":"cloudflare","fast_model":"@cf/meta/llama-4-scout-17b-16e-instruct","reasoning_model":"@cf/meta/llama-4-scout-17b-16e-instruct"}}
+```
+
+To switch all chat features to Cloudflare, set `CHAT_PROVIDER_DEFAULT=cloudflare`, `CHAT_MODEL_FAST=@cf/meta/llama-4-scout-17b-16e-instruct`, and `CHAT_MODEL_REASONING=@cf/meta/llama-4-scout-17b-16e-instruct`.
+
 `DATABASE_URL` and `KAFKA_BOOTSTRAP_SERVERS` are optional for local host runs. If omitted, the app derives them from `AI_POSTGRES_*` and `AI_KAFKA_*`.
 
 ### 2. Make sure port `8081` is free
@@ -154,6 +175,16 @@ For NVIDIA chat, update `.env` first, restart `uvicorn`, and confirm the direct 
 - `provider=nvidia`
 - `model=deepseek-ai/deepseek-v3.1-terminus`
 
+For a Groq feature override, confirm the direct response for that feature shows:
+
+- `provider=groq`
+- `model=llama-3.1-8b-instant` or `model=llama-3.3-70b-versatile`
+
+For a Cloudflare feature override, confirm the direct response for that feature shows:
+
+- `provider=cloudflare`
+- `model=@cf/meta/llama-4-scout-17b-16e-instruct`
+
 If this direct request works, the Python service is healthy and you can move on to testing through Spring.
 
 ## Test Through Spring
@@ -176,7 +207,7 @@ For collection-based testing, import:
 
 - FastAPI app with internal-service auth on all `/v1/**` endpoints
 - Shared execution/request-response DTOs aligned to the AI foundation contract
-- Ollama and NVIDIA chat adapters
+- Ollama, NVIDIA, Groq, and Cloudflare Workers AI chat adapters
 - Ollama embeddings adapter
 - Prompt version registry backed by `app/prompts/<feature>/<version>/`
 - SQLAlchemy models for `ai_runs`, `ai_suggestions`, `documents`, `document_chunks`, and `reindex_jobs`
@@ -206,6 +237,11 @@ These `/v1/**` routes are internal routes. They are protected by internal servic
 - `OLLAMA_BASE_URL`
 - `NVIDIA_BASE_URL`
 - `NVIDIA_API_KEY` when `CHAT_PROVIDER_DEFAULT=nvidia`
+- `GROQ_BASE_URL`
+- `GROQ_API_KEY` when `CHAT_PROVIDER_DEFAULT=groq` or a feature override uses Groq
+- `CLOUDFLARE_WORKERS_AI_BASE_URL`
+- `CLOUDFLARE_ACCOUNT_ID` when `CHAT_PROVIDER_DEFAULT=cloudflare` or a feature override uses Cloudflare
+- `CLOUDFLARE_API_TOKEN` when `CHAT_PROVIDER_DEFAULT=cloudflare` or a feature override uses Cloudflare
 
 Optional:
 
@@ -240,6 +276,8 @@ Notes:
 - `NOVATASK_INTERNAL_BASE_URL` defaults to `http://host.docker.internal:8080`, which fits a Spring backend running on your host machine.
 - `OLLAMA_BASE_URL` defaults to `http://host.docker.internal:11434`, so Docker expects Ollama to be running locally on your host for embeddings.
 - `NVIDIA_BASE_URL` defaults to `https://integrate.api.nvidia.com/v1`.
+- `GROQ_BASE_URL` defaults to `https://api.groq.com/openai/v1`.
+- `CLOUDFLARE_WORKERS_AI_BASE_URL` defaults to `https://api.cloudflare.com/client/v4/accounts`.
 - If `ai-api` is running in Docker, it already owns port `8081`. Stop `ai-api` and `ai-events` before starting host-local `uvicorn`.
 - If your Spring backend also runs in Docker, point `NOVATASK_INTERNAL_BASE_URL` to that container/network address instead.
 - Pull the models you configured in your local Ollama before using AI routes, for example:
@@ -256,7 +294,7 @@ This usually means the problem is on the Spring side after the AI service alread
 
 ### Python returns provider errors
 
-If Ollama or NVIDIA is down or unreachable, the AI service now returns structured JSON such as:
+If Ollama, NVIDIA, Groq, or Cloudflare Workers AI is down or unreachable, the AI service now returns structured JSON such as:
 
 - `provider_unreachable`
 - `provider_timeout`
@@ -274,6 +312,19 @@ For NVIDIA-backed failures, make sure:
 - `NVIDIA_API_KEY` is set correctly
 - `CHAT_PROVIDER_DEFAULT=nvidia`
 - `CHAT_MODEL_FAST` / `CHAT_MODEL_REASONING` point at a supported NVIDIA model
+
+For Groq-backed failures, make sure:
+
+- `GROQ_API_KEY` is set correctly
+- either `CHAT_PROVIDER_DEFAULT=groq` or `FEATURE_CHAT_PROVIDERS_JSON` routes the feature to Groq
+- the configured fast/reasoning model names are supported by Groq
+
+For Cloudflare-backed failures, make sure:
+
+- `CLOUDFLARE_ACCOUNT_ID` is set correctly
+- `CLOUDFLARE_API_TOKEN` has Workers AI permissions
+- either `CHAT_PROVIDER_DEFAULT=cloudflare` or `FEATURE_CHAT_PROVIDERS_JSON` routes the feature to Cloudflare
+- the configured model name includes the Cloudflare prefix, for example `@cf/meta/llama-4-scout-17b-16e-instruct`
 
 ### Changes are not reflected after a fix
 

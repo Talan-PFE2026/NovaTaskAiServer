@@ -19,6 +19,7 @@ from app.llm.base import (
     PromptMessage,
     ProviderCapabilities,
     _sanitize_schema_artifacts,
+    _validate_structured_json,
 )
 
 _SchemaT = TypeVar("_SchemaT", bound=BaseModel)
@@ -35,6 +36,18 @@ NVIDIA_CHAT_CAPABILITIES = ProviderCapabilities(
     supports_structured_output=True,
     supports_embeddings=False,
     supports_vision=False,
+)
+GROQ_CHAT_CAPABILITIES = ProviderCapabilities(
+    supports_chat=True,
+    supports_structured_output=True,
+    supports_embeddings=False,
+    supports_vision=False,
+)
+CLOUDFLARE_CHAT_CAPABILITIES = ProviderCapabilities(
+    supports_chat=True,
+    supports_structured_output=True,
+    supports_embeddings=False,
+    supports_vision=True,
 )
 
 logger = logging.getLogger(__name__)
@@ -345,6 +358,203 @@ class NvidiaChatModel(ChatModel):
         return float(self._client.timeout.read or self._client.timeout.connect or 0)
 
 
+class GroqChatModel(ChatModel):
+    provider = "groq"
+    capabilities = GROQ_CHAT_CAPABILITIES
+    _completion_tokens_parameter = "max_tokens"
+    _uses_json_object_response_format = True
+
+    def __init__(self, settings: Settings) -> None:
+        self._api_key = settings.groq_api_key
+        self._client = httpx.Client(
+            base_url=f"{settings.groq_base_url.rstrip('/')}/",
+            timeout=settings.provider_request_timeout_seconds,
+        )
+
+    def generate_text(
+        self,
+        messages: Sequence[PromptMessage],
+        options: ChatGenerationOptions,
+    ) -> str:
+        return self._generate_text(messages, options)
+
+    def generate_structured(
+        self,
+        messages: Sequence[PromptMessage],
+        schema: type[_SchemaT],
+        options: ChatGenerationOptions,
+        *,
+        repair_model: ChatModel | None = None,
+        repair_options: ChatGenerationOptions | None = None,
+    ) -> _SchemaT:
+        schema_json = json.dumps(
+            schema.model_json_schema(),
+            separators=(",", ":"),
+            ensure_ascii=False,
+        )
+        augmented_messages = list(messages)
+        augmented_messages.append(
+            PromptMessage(
+                role="user",
+                content=(
+                    "Return only a JSON object that matches this schema exactly:\n"
+                    f"{schema_json}\n\n"
+                    "Do not include JSON Schema metadata in the output "
+                    "(for example: $ref, $defs, definitions, $schema)."
+                ),
+            ),
+        )
+        raw = self._generate_text(augmented_messages, options, json_object=True)
+        try:
+            return _validate_structured_json(schema, raw)
+        except (json.JSONDecodeError, ValidationError, ValueError, TypeError):
+            repair_executor = repair_model or self
+            repair_request_options = repair_options or options
+            repair_messages = list(messages)
+            repair_messages.append(
+                PromptMessage(
+                    role="user",
+                    content=(
+                        "Repair the following model output into valid JSON matching the schema. "
+                        "Return a JSON object only.\n"
+                        f"Schema:\n{schema_json}\n\nOutput:\n{raw}"
+                    ),
+                ),
+            )
+            if repair_executor is self:
+                repaired = self._generate_text(repair_messages, repair_request_options, json_object=True)
+            else:
+                repaired = repair_executor.generate_text(repair_messages, repair_request_options)
+            try:
+                return _validate_structured_json(schema, repaired)
+            except (json.JSONDecodeError, ValidationError, ValueError, TypeError) as exc:
+                raise ServiceError(
+                    status_code=502,
+                    error="provider_schema_mismatch",
+                    detail=(
+                        f"{repair_executor.provider.capitalize()} response could not be validated against schema "
+                        f"'{schema.__name__}' after repair: {exc}"
+                    ),
+                    retryable=True,
+                    service=repair_executor.provider,
+                    extra={"schema": schema.__name__},
+                ) from exc
+
+    def _generate_text(
+        self,
+        messages: Sequence[PromptMessage],
+        options: ChatGenerationOptions,
+        *,
+        json_object: bool = False,
+    ) -> str:
+        started_at = perf_counter()
+        timeout_seconds = options.timeout_seconds or self._effective_timeout_seconds()
+        logger.info(
+            "Chat request started provider=%s model=%s request_id=%s messages=%s json_object=%s",
+            self.provider,
+            options.model,
+            options.request_id,
+            len(messages),
+            json_object,
+        )
+        payload: dict[str, object] = {
+            "model": options.model,
+            "messages": [{"role": message.role, "content": message.content} for message in messages],
+            "stream": False,
+            "temperature": options.temperature,
+        }
+        if options.max_tokens is not None:
+            payload[self._completion_tokens_parameter] = options.max_tokens
+        if json_object and self._uses_json_object_response_format:
+            payload["response_format"] = {"type": "json_object"}
+        try:
+            response = self._client.post(
+                "chat/completions",
+                headers={
+                    **_request_headers(options.request_id),
+                    "Authorization": f"Bearer {self._api_key}",
+                    "Accept": "application/json",
+                },
+                json=payload,
+                timeout=timeout_seconds,
+            )
+            response.raise_for_status()
+        except Exception as exc:
+            duration_ms = round((perf_counter() - started_at) * 1000, 2)
+            logger.exception(
+                "Chat request failed provider=%s model=%s request_id=%s duration_ms=%s",
+                self.provider,
+                options.model,
+                options.request_id,
+                duration_ms,
+            )
+            raise provider_request_error(
+                exc,
+                provider_name=self.provider,
+                base_url=str(self._client.base_url),
+                timeout_seconds=timeout_seconds,
+                model_name=options.model,
+            ) from exc
+        duration_ms = round((perf_counter() - started_at) * 1000, 2)
+        logger.info(
+            "Chat request completed provider=%s model=%s request_id=%s status=%s duration_ms=%s",
+            self.provider,
+            options.model,
+            options.request_id,
+            response.status_code,
+            duration_ms,
+        )
+        try:
+            data = response.json()
+        except Exception as exc:
+            logger.exception(
+                "Chat response parsing failed provider=%s model=%s request_id=%s",
+                self.provider,
+                options.model,
+                options.request_id,
+            )
+            raise provider_response_error(
+                exc,
+                provider_name=self.provider,
+                model_name=options.model,
+                context="chat response body",
+            ) from exc
+        try:
+            return _extract_chat_content(data)
+        except Exception as exc:
+            logger.exception(
+                "Chat response payload validation failed provider=%s model=%s request_id=%s",
+                self.provider,
+                options.model,
+                options.request_id,
+            )
+            raise provider_response_error(
+                exc,
+                provider_name=self.provider,
+                model_name=options.model,
+                context="chat response payload",
+            ) from exc
+
+    def _effective_timeout_seconds(self) -> float:
+        return float(self._client.timeout.read or self._client.timeout.connect or 0)
+
+
+class CloudflareWorkersAIChatModel(GroqChatModel):
+    provider = "cloudflare"
+    capabilities = CLOUDFLARE_CHAT_CAPABILITIES
+    _uses_json_object_response_format = False
+
+    def __init__(self, settings: Settings) -> None:
+        self._api_key = settings.cloudflare_api_token
+        self._client = httpx.Client(
+            base_url=(
+                f"{settings.cloudflare_workers_ai_base_url.rstrip('/')}/"
+                f"{settings.cloudflare_account_id}/ai/v1/"
+            ),
+            timeout=settings.provider_request_timeout_seconds,
+        )
+
+
 class OllamaEmbeddingModel(EmbeddingModel):
     provider = "ollama"
     capabilities = OLLAMA_CAPABILITIES
@@ -445,6 +655,13 @@ def _extract_ollama_chat_content(payload: dict[str, object]) -> str:
 
 
 def _extract_chat_content(payload: dict[str, object]) -> str:
+    native_result_text = _extract_text_value(payload.get("result"))
+    if native_result_text:
+        return _strip_thinking_tags(native_result_text)
+    direct_text = _extract_text_value(payload)
+    if direct_text:
+        return _strip_thinking_tags(direct_text)
+
     choices = payload.get("choices")
     if not isinstance(choices, list) or not choices:
         raise ValueError("Provider response did not include any chat choices.")
@@ -453,30 +670,47 @@ def _extract_chat_content(payload: dict[str, object]) -> str:
         raise ValueError("Provider response choice was not an object.")
     message = first_choice.get("message")
     if not isinstance(message, dict):
+        choice_text = _extract_text_value(first_choice)
+        if choice_text:
+            return _strip_thinking_tags(choice_text)
         raise ValueError("Provider response did not include a message object.")
     content = message.get("content")
-    if isinstance(content, str):
-        return _strip_thinking_tags(content)
-    if isinstance(content, list):
-        parts: list[str] = []
-        for item in content:
-            if isinstance(item, str):
-                parts.append(item)
-                continue
-            if not isinstance(item, dict):
-                continue
-            text = item.get("text")
-            if isinstance(text, str):
-                parts.append(text)
-        if parts:
-            return _strip_thinking_tags("\n".join(parts))
+    content_text = _extract_text_value(content, allow_json_object=True)
+    if content_text:
+        return _strip_thinking_tags(content_text)
     # Reasoning models (e.g. nvidia/llama-3.3-nemotron-super-49b-v1.5) set content=null
     # and place the full output (including <think> blocks) in reasoning_content.
-    reasoning = message.get("reasoning_content")
-    if isinstance(reasoning, str) and reasoning.strip():
-        return _strip_thinking_tags(reasoning)
+    reasoning_text = _extract_text_value(message.get("reasoning_content"))
+    if reasoning_text:
+        return _strip_thinking_tags(reasoning_text)
+    refusal_text = _extract_text_value(message.get("refusal"))
+    if refusal_text:
+        return _strip_thinking_tags(refusal_text)
     logger.warning("Unexpected provider response shape message_keys=%s", list(message.keys()))
     raise ValueError("Provider response content was not a supported text shape.")
+
+
+def _extract_text_value(value: object, *, allow_json_object: bool = False) -> str | None:
+    if isinstance(value, str):
+        text = value.strip()
+        return text or None
+    if isinstance(value, list):
+        parts = [_extract_text_value(item, allow_json_object=allow_json_object) for item in value]
+        joined = "\n".join(part for part in parts if part)
+        return joined or None
+    if isinstance(value, dict):
+        for key in ("text", "content", "response", "output_text", "value"):
+            text = _extract_text_value(value.get(key))
+            if text:
+                return text
+        output = value.get("output")
+        if isinstance(output, list):
+            text = _extract_text_value(output)
+            if text:
+                return text
+        if allow_json_object:
+            return json.dumps(value, separators=(",", ":"), ensure_ascii=False)
+    return None
 
 
 def _strip_thinking_tags(text: str) -> str:

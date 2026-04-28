@@ -30,7 +30,10 @@ class Settings(BaseSettings):
     novatask_internal_api_key: str = Field(alias="NOVATASK_INTERNAL_API_KEY")
     novatask_internal_service_name: str = Field(alias="NOVATASK_INTERNAL_SERVICE_NAME")
 
-    chat_provider_default: Literal["ollama", "nvidia"] = Field(default="ollama", alias="CHAT_PROVIDER_DEFAULT")
+    chat_provider_default: Literal["ollama", "nvidia", "groq", "cloudflare"] = Field(
+        default="ollama",
+        alias="CHAT_PROVIDER_DEFAULT",
+    )
     embedding_provider: Literal["ollama"] = Field(default="ollama", alias="EMBEDDING_PROVIDER")
     chat_model_fast: str = Field(alias="CHAT_MODEL_FAST")
     chat_model_reasoning: str = Field(alias="CHAT_MODEL_REASONING")
@@ -39,6 +42,14 @@ class Settings(BaseSettings):
     ollama_base_url: str = Field(default="http://localhost:11434", alias="OLLAMA_BASE_URL")
     nvidia_base_url: str = Field(default="https://integrate.api.nvidia.com/v1", alias="NVIDIA_BASE_URL")
     nvidia_api_key: str | None = Field(default=None, alias="NVIDIA_API_KEY")
+    groq_base_url: str = Field(default="https://api.groq.com/openai/v1", alias="GROQ_BASE_URL")
+    groq_api_key: str | None = Field(default=None, alias="GROQ_API_KEY")
+    cloudflare_workers_ai_base_url: str = Field(
+        default="https://api.cloudflare.com/client/v4/accounts",
+        alias="CLOUDFLARE_WORKERS_AI_BASE_URL",
+    )
+    cloudflare_account_id: str | None = Field(default=None, alias="CLOUDFLARE_ACCOUNT_ID")
+    cloudflare_api_token: str | None = Field(default=None, alias="CLOUDFLARE_API_TOKEN")
 
     ai_postgres_host: str = Field(default="localhost", alias="AI_POSTGRES_HOST")
     ai_postgres_db: str = Field(default="novatask_ai", alias="AI_POSTGRES_DB")
@@ -78,6 +89,28 @@ class Settings(BaseSettings):
             self.kafka_bootstrap_servers = f"{self.ai_kafka_host}:{self.ai_kafka_external_port}"
         if self.chat_provider_default == "nvidia" and not self.nvidia_api_key:
             raise ValueError("NVIDIA_API_KEY must be configured when CHAT_PROVIDER_DEFAULT=nvidia.")
+        if self.chat_provider_default == "groq" and not self.groq_api_key:
+            raise ValueError("GROQ_API_KEY must be configured when CHAT_PROVIDER_DEFAULT=groq.")
+        if self.chat_provider_default == "cloudflare" and (
+            not self.cloudflare_account_id or not self.cloudflare_api_token
+        ):
+            raise ValueError(
+                "CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN must be configured "
+                "when CHAT_PROVIDER_DEFAULT=cloudflare."
+            )
+        if any(
+            config["provider"] == "groq"
+            for config in self.feature_chat_provider_overrides.values()
+        ) and not self.groq_api_key:
+            raise ValueError("GROQ_API_KEY must be configured when FEATURE_CHAT_PROVIDERS_JSON uses provider 'groq'.")
+        if any(
+            config["provider"] == "cloudflare"
+            for config in self.feature_chat_provider_overrides.values()
+        ) and (not self.cloudflare_account_id or not self.cloudflare_api_token):
+            raise ValueError(
+                "CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN must be configured "
+                "when FEATURE_CHAT_PROVIDERS_JSON uses provider 'cloudflare'."
+            )
         return self
 
     @computed_field
@@ -119,8 +152,11 @@ class Settings(BaseSettings):
                 raise ValueError(f"Feature override for '{feature}' must be an object or provider string.")
 
             provider = config.get("provider") or config.get("provider_name")
-            if provider not in {"ollama", "nvidia"}:
-                raise ValueError(f"Feature override for '{feature}' must use provider 'ollama' or 'nvidia'.")
+            if provider not in {"ollama", "nvidia", "groq", "cloudflare"}:
+                raise ValueError(
+                    f"Feature override for '{feature}' must use provider 'ollama', 'nvidia', 'groq', "
+                    "or 'cloudflare'."
+                )
 
             normalized[feature] = {
                 "provider": provider,

@@ -86,6 +86,14 @@ def provider_request_error(
             detail += " Check that NVIDIA_API_KEY is set correctly."
         if response.status_code == 429 and provider_name == "nvidia":
             detail += " NVIDIA rate-limited the request; retry after the quota window resets."
+        if response.status_code in {401, 403} and provider_name == "groq":
+            detail += " Check that GROQ_API_KEY is set correctly."
+        if response.status_code == 429 and provider_name == "groq":
+            detail += " Groq rate-limited the request; retry after the quota window resets."
+        if response.status_code in {401, 403} and provider_name == "cloudflare":
+            detail += " Check that CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN are set correctly."
+        if response.status_code == 429 and provider_name == "cloudflare":
+            detail += " Cloudflare Workers AI rate-limited the request; retry after the quota window resets."
         return ServiceError(
             status_code=status_code,
             error=error,

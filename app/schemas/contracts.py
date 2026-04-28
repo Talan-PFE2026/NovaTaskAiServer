@@ -3,6 +3,7 @@ from __future__ import annotations
 from datetime import datetime
 from decimal import Decimal
 from typing import Any, Generic, Literal, TypeVar
+from uuid import uuid4
 
 from pydantic import AliasChoices, ConfigDict, Field, field_validator, model_validator
 
@@ -30,7 +31,11 @@ FeatureName = Literal[
     "developer-overload-explain",
     "sprint-overload-explain",
 ]
-ProviderName = Literal["ollama", "nvidia"]
+ProviderName = Literal["ollama", "nvidia", "groq", "cloudflare"]
+
+
+def _draft_client_id(prefix: str) -> str:
+    return f"{prefix}-{uuid4().hex[:10]}"
 
 
 class AiActorDto(NovaTaskBaseModel):
@@ -227,6 +232,11 @@ class ScopeCandidate(NovaTaskBaseModel):
     unblocks: list[str] = Field(default_factory=list)
     selection_source: Literal["DETERMINISTIC_AND_LLM", "DETERMINISTIC_FALLBACK"] = "DETERMINISTIC_AND_LLM"
 
+    @field_validator("deterministic_signals", "blocked_by", "unblocks", mode="before")
+    @classmethod
+    def null_list_fields_default_to_empty(cls, value: Any) -> Any:
+        return [] if value is None else value
+
 
 class SuggestSprintScopeResultDto(NovaTaskBaseModel):
     headline: str
@@ -294,6 +304,16 @@ class BacklogPlanIssueDraftDto(NovaTaskBaseModel):
     acceptance_criteria: list[str] = Field(default_factory=list)
     subtasks: list["BacklogPlanIssueDraftDto"] = Field(default_factory=list)
 
+    @model_validator(mode="before")
+    @classmethod
+    def ensure_generated_client_id(cls, value: object) -> object:
+        if not isinstance(value, dict):
+            return value
+        data = dict(value)
+        if not data.get("clientId") and not data.get("client_id"):
+            data["clientId"] = _draft_client_id("issue")
+        return data
+
 
 class BacklogPlanEpicDraftDto(NovaTaskBaseModel):
     client_id: str
@@ -302,6 +322,16 @@ class BacklogPlanEpicDraftDto(NovaTaskBaseModel):
     title: str
     description: str | None = None
     issues: list[BacklogPlanIssueDraftDto] = Field(default_factory=list)
+
+    @model_validator(mode="before")
+    @classmethod
+    def ensure_generated_client_id(cls, value: object) -> object:
+        if not isinstance(value, dict):
+            return value
+        data = dict(value)
+        if not data.get("clientId") and not data.get("client_id"):
+            data["clientId"] = _draft_client_id("epic")
+        return data
 
 
 class BacklogPlanDraftDto(NovaTaskBaseModel):
