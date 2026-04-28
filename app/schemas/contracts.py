@@ -28,6 +28,7 @@ FeatureName = Literal[
     "estimate-story-points",
     "suggest-sprint-scope",
     "developer-overload-explain",
+    "sprint-overload-explain",
 ]
 ProviderName = Literal["ollama", "nvidia"]
 
@@ -953,6 +954,44 @@ class DeveloperOverloadExplainRequest(NovaTaskBaseModel):
 
 
 class DeveloperOverloadExplanationDto(NovaTaskBaseModel):
+    summary: str = Field(..., max_length=280)
+    top_causes: list[str] = Field(default_factory=list, max_length=3)
+    recommendations: list[str] = Field(default_factory=list, max_length=3)
+
+    @field_validator("top_causes", "recommendations")
+    @classmethod
+    def trim_items(cls, value: list[str]) -> list[str]:
+        return [item.strip()[:180] for item in value if item and item.strip()][:3]
+
+
+class SprintOverloadExplainRequest(NovaTaskBaseModel):
+    sprint_id: str
+    sprint_name: str
+    project_name: str
+    overload_status: str
+    overload_score: Decimal
+    confidence: Literal["LOW", "MEDIUM", "HIGH"]
+    planned_story_points: int
+    average_team_velocity: Decimal
+    load_ratio: Decimal
+    total_issue_count: int
+    overloaded_developer_count: int
+    total_developer_count: int
+    overloaded_developer_ratio: Decimal
+    blocked_issue_count: int
+    blocked_issue_ratio: Decimal
+    dependency_issue_count: int
+    dependency_issue_ratio: Decimal
+    carryover_issue_count: int | None = None
+    carryover_ratio: Decimal | None = None
+    high_priority_issue_count: int
+    high_priority_ratio: Decimal
+    wip_issue_count: int
+    wip_ratio: Decimal
+    reasons: list[str] = Field(default_factory=list)
+
+
+class SprintOverloadExplanationDto(NovaTaskBaseModel):
     summary: str = Field(..., max_length=280)
     top_causes: list[str] = Field(default_factory=list, max_length=3)
     recommendations: list[str] = Field(default_factory=list, max_length=3)

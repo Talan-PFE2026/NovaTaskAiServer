@@ -71,6 +71,8 @@ from app.schemas.contracts import (
     SprintLiteDto,
     SprintReportNarrativeDto,
     SprintReportRequest,
+    SprintOverloadExplainRequest,
+    SprintOverloadExplanationDto,
     SprintSummaryDto,
     SprintSummaryRequest,
     StoryPointEstimateRequest,
@@ -3873,4 +3875,27 @@ class WorkflowService:
             ),
             prompt_context={"metrics": request.payload},
             entity_id=request.payload.developer_name,
+        )
+
+    def execute_sprint_overload_explain(
+        self,
+        db: Session,
+        request: AiExecuteRequest[SprintOverloadExplainRequest],
+    ) -> AiExecuteResponse[SprintOverloadExplanationDto]:
+        return self._execute_structured(
+            db,
+            request,
+            response_model=SprintOverloadExplanationDto,
+            plan=FeaturePlan(
+                feature="sprint-overload-explain",
+                prompt_feature="sprint_overload_explain",
+                prompt_version="v1",
+                model_tier="fast",
+                entity_type="SPRINT_OVERLOAD",
+                fallback_model_tiers=("reasoning",),
+                max_output_tokens=260,
+                provider_timeout_seconds=20.0,
+            ),
+            prompt_context={"metrics": request.payload},
+            entity_id=request.payload.sprint_id,
         )

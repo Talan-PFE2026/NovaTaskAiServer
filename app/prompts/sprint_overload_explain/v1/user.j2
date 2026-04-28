@@ -1,0 +1,33 @@
+Explain this deterministic sprint overload result for a project manager.
+
+Project: {{ metrics.project_name }}
+Sprint: {{ metrics.sprint_name }} ({{ metrics.sprint_id }})
+Status: {{ metrics.overload_status }}
+Score: {{ metrics.overload_score }}
+Confidence: {{ metrics.confidence }}
+Planned story points: {{ metrics.planned_story_points }}
+Average team velocity: {{ metrics.average_team_velocity }}
+Load ratio: {{ metrics.load_ratio }}
+Total issues: {{ metrics.total_issue_count }}
+Overloaded developers: {{ metrics.overloaded_developer_count }} of {{ metrics.total_developer_count }}
+Overloaded developer ratio: {{ metrics.overloaded_developer_ratio }}
+Blocked issues: {{ metrics.blocked_issue_count }} ({{ metrics.blocked_issue_ratio }})
+Dependency-linked issues: {{ metrics.dependency_issue_count }} ({{ metrics.dependency_issue_ratio }})
+Carryover issues: {% if metrics.get("carryover_issue_count") is none %}not available{% else %}{{ metrics.get("carryover_issue_count") }}{% endif %}
+Carryover ratio: {% if metrics.get("carryover_ratio") is none %}not available{% else %}{{ metrics.get("carryover_ratio") }}{% endif %}
+High-priority issues: {{ metrics.high_priority_issue_count }} ({{ metrics.high_priority_ratio }})
+WIP issues: {{ metrics.wip_issue_count }} ({{ metrics.wip_ratio }})
+
+Deterministic reasons:
+{% if metrics.reasons %}
+{% for reason in metrics.reasons[:8] %}
+- {{ reason }}
+{% endfor %}
+{% else %}
+- No deterministic reasons were provided.
+{% endif %}
+
+Return:
+- summary: one short sentence.
+- topCauses: 1 to 3 concise causes from the provided metrics/reasons only.
+- recommendations: 1 to 3 practical manager actions.

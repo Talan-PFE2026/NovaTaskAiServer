@@ -43,6 +43,8 @@ from app.schemas.contracts import (
     SemanticSearchDto,
     SprintReportNarrativeDto,
     SprintReportRequest,
+    SprintOverloadExplainRequest,
+    SprintOverloadExplanationDto,
     StoryPointEstimateRequest,
     StoryPointEstimateResultDto,
 )
@@ -235,6 +237,15 @@ def developer_overload_explain(
     runtime: Annotated[ServiceRuntime, Depends(get_service_runtime)],
 ) -> AiExecuteResponse[DeveloperOverloadExplanationDto]:
     return runtime.workflow_service.execute_developer_overload_explain(db, request)
+
+
+@router.post("/workload/sprint/explain", response_model=AiExecuteResponse[SprintOverloadExplanationDto])
+def sprint_overload_explain(
+    request: AiExecuteRequest[SprintOverloadExplainRequest],
+    db: Annotated[Session, Depends(get_db_session)],
+    runtime: Annotated[ServiceRuntime, Depends(get_service_runtime)],
+) -> AiExecuteResponse[SprintOverloadExplanationDto]:
+    return runtime.workflow_service.execute_sprint_overload_explain(db, request)
 
 
 @router.post(

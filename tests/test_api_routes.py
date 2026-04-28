@@ -24,6 +24,8 @@ from app.schemas.contracts import (
     IssueSummaryRequest,
     SemanticSearchDto,
     SemanticSearchResultDto,
+    SprintOverloadExplainRequest,
+    SprintOverloadExplanationDto,
     SearchQueryRequest,
     StoryPointEstimateRequest,
     StoryPointEstimateResultDto,
@@ -36,6 +38,7 @@ class RecordingWorkflowService:
         self.comment_summary_calls: list[tuple[object, AiExecuteRequest[IssueSummaryRequest], str]] = []
         self.story_point_calls: list[tuple[object, AiExecuteRequest[StoryPointEstimateRequest]]] = []
         self.developer_overload_explain_calls: list[tuple[object, AiExecuteRequest[DeveloperOverloadExplainRequest]]] = []
+        self.sprint_overload_explain_calls: list[tuple[object, AiExecuteRequest[SprintOverloadExplainRequest]]] = []
 
     def execute_semantic_search(
         self,
@@ -126,6 +129,26 @@ class RecordingWorkflowService:
                 summary="Maya is overloaded mainly because committed work exceeds recent velocity.",
                 top_causes=["Assigned story points exceed recent velocity."],
                 recommendations=["Rebalance one high-priority issue before adding more work."],
+            ),
+        )
+
+    def execute_sprint_overload_explain(
+        self,
+        db: object,
+        request: AiExecuteRequest[SprintOverloadExplainRequest],
+    ) -> AiExecuteResponse[SprintOverloadExplanationDto]:
+        self.sprint_overload_explain_calls.append((db, request))
+        return AiExecuteResponse[SprintOverloadExplanationDto](
+            suggestion_id="suggestion-sprint-overload-1",
+            feature="sprint-overload-explain",
+            status="READY",
+            provider="nvidia",
+            model="explain-model",
+            prompt_version="v1",
+            result=SprintOverloadExplanationDto(
+                summary="The sprint is overloaded because planned work is above recent team velocity.",
+                top_causes=["Planned story points exceed average team velocity."],
+                recommendations=["Move lower-priority work out before starting the sprint."],
             ),
         )
 
@@ -439,3 +462,65 @@ def test_developer_overload_explain_routes_request_to_workflow(
     assert captured_request.request_id == "req-dev-overload-1"
     assert captured_request.payload.developer_name == "Maya Chen"
     assert captured_request.payload.overload_score == Decimal("82.5")
+
+
+def test_sprint_overload_explain_routes_request_to_workflow(
+    runtime: tuple[SimpleNamespace, RecordingWorkflowService],
+) -> None:
+    _, workflow_service = runtime
+    db_session = object()
+    request = AiExecuteRequest[SprintOverloadExplainRequest](
+        request_id="req-sprint-overload-1",
+        feature="sprint-overload-explain",
+        project_id="project-7",
+        actor=AiActorDto(user_id="manager-1", email="manager@example.com", project_role="MANAGER"),
+        payload=SprintOverloadExplainRequest(
+            sprint_id="sprint-1",
+            sprint_name="Overload Detection Sprint",
+            project_name="NovaTask",
+            overload_status="OVERLOADED",
+            overload_score=Decimal("82.5"),
+            confidence="MEDIUM",
+            planned_story_points=42,
+            average_team_velocity=Decimal("20.0"),
+            load_ratio=Decimal("2.10"),
+            total_issue_count=6,
+            overloaded_developer_count=2,
+            total_developer_count=2,
+            overloaded_developer_ratio=Decimal("1.0"),
+            blocked_issue_count=1,
+            blocked_issue_ratio=Decimal("0.17"),
+            dependency_issue_count=2,
+            dependency_issue_ratio=Decimal("0.33"),
+            carryover_issue_count=None,
+            carryover_ratio=None,
+            high_priority_issue_count=3,
+            high_priority_ratio=Decimal("0.50"),
+            wip_issue_count=2,
+            wip_ratio=Decimal("0.33"),
+            reasons=["Planned 42 story points against an average team velocity of 20.0 story points."],
+        ),
+    )
+
+    with _client(db_session=db_session) as client:
+        response = client.post(
+            "/v1/workload/sprint/explain",
+            headers=_internal_headers(),
+            json=request.model_dump(by_alias=True, exclude_none=True, mode="json"),
+        )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["feature"] == "sprint-overload-explain"
+    assert body["result"] == {
+        "summary": "The sprint is overloaded because planned work is above recent team velocity.",
+        "topCauses": ["Planned story points exceed average team velocity."],
+        "recommendations": ["Move lower-priority work out before starting the sprint."],
+    }
+
+    assert len(workflow_service.sprint_overload_explain_calls) == 1
+    db, captured_request = workflow_service.sprint_overload_explain_calls[0]
+    assert db is db_session
+    assert captured_request.request_id == "req-sprint-overload-1"
+    assert captured_request.payload.sprint_name == "Overload Detection Sprint"
+    assert captured_request.payload.carryover_issue_count is None
