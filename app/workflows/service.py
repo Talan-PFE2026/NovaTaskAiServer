@@ -67,6 +67,8 @@ from app.schemas.contracts import (
     SearchQueryRequest,
     SemanticSearchDto,
     SprintLiteDto,
+    SprintReportNarrativeDto,
+    SprintReportRequest,
     SprintSummaryDto,
     SprintSummaryRequest,
     StoryPointEstimateRequest,
@@ -100,6 +102,7 @@ MAX_INTAKE_RULES = 6
 INTAKE_FORM_PROVIDER_TIMEOUT_SECONDS = 55.0
 INTAKE_TRIAGE_PROVIDER_TIMEOUT_SECONDS = 45.0
 ASSIGNMENT_PROVIDER_TIMEOUT_SECONDS = 28.0
+SPRINT_REPORT_PROVIDER_TIMEOUT_SECONDS = 50.0
 MAX_ASSIGNMENT_DESCRIPTION_CHARS = 700
 MAX_ASSIGNMENT_LABELS = 8
 MAX_ASSIGNMENT_CANDIDATES = 8
@@ -1271,6 +1274,39 @@ class WorkflowService:
             result_transform=lambda model: model.model_copy(
                 update={"sprint_id": sprint_id, "audience": request.payload.audience},
             ),
+        )
+
+    def execute_sprint_report(
+        self,
+        db: Session,
+        request: AiExecuteRequest[SprintReportRequest],
+        sprint_id: str,
+    ) -> AiExecuteResponse[SprintReportNarrativeDto]:
+        project_id = self._require_project_id(request)
+        sprint_context = self.internal_client.get_sprint_context(
+            project_id,
+            sprint_id,
+            request.request_id,
+        )
+        return self._execute_structured(
+            db,
+            request,
+            response_model=SprintReportNarrativeDto,
+            plan=FeaturePlan(
+                feature="sprint-report",
+                prompt_feature="sprint_report",
+                prompt_version="v1",
+                model_tier="reasoning",
+                fallback_model_tiers=("fast",),
+                entity_type="SPRINT",
+                max_output_tokens=1_100,
+                provider_timeout_seconds=SPRINT_REPORT_PROVIDER_TIMEOUT_SECONDS,
+            ),
+            prompt_context={
+                "sprint_context": sprint_context.as_dict(),
+                "metrics": request.payload.metrics.as_dict(),
+            },
+            entity_id=sprint_id,
         )
 
     def execute_intake_triage(

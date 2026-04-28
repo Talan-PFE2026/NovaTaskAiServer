@@ -39,6 +39,8 @@ from app.schemas.contracts import (
     PlanReviseRequest,
     SearchQueryRequest,
     SemanticSearchDto,
+    SprintReportNarrativeDto,
+    SprintReportRequest,
     StoryPointEstimateRequest,
     StoryPointEstimateResultDto,
 )
@@ -179,6 +181,16 @@ def assignment_suggest(
     runtime: Annotated[ServiceRuntime, Depends(get_service_runtime)],
 ) -> AiExecuteResponse[AssignmentSuggestionResultDto]:
     return runtime.workflow_service.execute_assignment_suggestion(db, request)
+
+
+@router.post("/sprints/report", response_model=AiExecuteResponse[SprintReportNarrativeDto])
+def sprint_report(
+    request: AiExecuteRequest[SprintReportRequest],
+    db: Annotated[Session, Depends(get_db_session)],
+    runtime: Annotated[ServiceRuntime, Depends(get_service_runtime)],
+) -> AiExecuteResponse[SprintReportNarrativeDto]:
+    sprint_id = _required_payload_id(request.payload.sprint_id, "sprintId")
+    return runtime.workflow_service.execute_sprint_report(db, request, sprint_id)
 
 
 @router.post("/intake/triage", response_model=AiExecuteResponse[IntakeTriageDto])
