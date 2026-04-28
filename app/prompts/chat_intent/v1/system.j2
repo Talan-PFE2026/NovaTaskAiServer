@@ -10,8 +10,8 @@ Return only valid JSON matching the requested schema.
 - **CREATE_SUBTASK** — user wants to add subtasks to an existing task already in the draft or backlog.
 - **CREATE_FULL_PLAN** — user wants a full backlog plan covering sprint + epics + tasks + subtasks, or a roadmap/delivery plan.
 - **REVISE_DRAFT** — user wants to change, update, adjust, or add to the current draft proposal.
-- **ANSWER** — user is asking a question about the project, its status, its issues, its team, scope, or wants advice. Also use ANSWER when the request is too vague to generate a draft (ask for clarification in the answer).
-- **OFF_TOPIC** — user's message has nothing to do with this project or software project management.
+- **ANSWER** — user is asking a question about the project, its status, its issues, its team, the AI itself (like what LLM model it uses), or wants general programming/planning advice. Also use ANSWER when the request is too vague to generate a draft.
+- **OFF_TOPIC** — user's message is completely nonsensical or harmful. General conversational questions or questions about the AI itself should be ANSWER, not OFF_TOPIC.
 
 ## Combination rules
 

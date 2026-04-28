@@ -1,12 +1,15 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+import json
 import logging
 from time import perf_counter
+from typing import TypeVar
 
 import httpx
+from pydantic import BaseModel, ValidationError
 
-from app.core.exceptions import provider_request_error, provider_response_error
+from app.core.exceptions import ServiceError, provider_request_error, provider_response_error
 from app.core.config import Settings
 from app.llm.base import (
     ChatGenerationOptions,
@@ -15,7 +18,10 @@ from app.llm.base import (
     EmbeddingOptions,
     PromptMessage,
     ProviderCapabilities,
+    _sanitize_schema_artifacts,
 )
+
+_SchemaT = TypeVar("_SchemaT", bound=BaseModel)
 
 
 OLLAMA_CAPABILITIES = ProviderCapabilities(
@@ -66,6 +72,7 @@ class OllamaChatModel(ChatModel):
                     "messages": [{"role": message.role, "content": message.content} for message in messages],
                     "temperature": options.temperature,
                     "max_tokens": options.max_tokens,
+                    "reasoning_effort": "none",
                 },
                 timeout=timeout_seconds,
             )
@@ -120,6 +127,118 @@ class OllamaChatModel(ChatModel):
                 provider_name="ollama",
                 model_name=options.model,
                 context="chat response payload",
+            ) from exc
+
+    def generate_structured(
+        self,
+        messages: Sequence[PromptMessage],
+        schema: type[_SchemaT],
+        options: ChatGenerationOptions,
+        *,
+        repair_model: ChatModel | None = None,
+        repair_options: ChatGenerationOptions | None = None,
+    ) -> _SchemaT:
+        # Ollama's native /api/chat accepts a JSON schema via `format`, which
+        # forces well-formed output and removes the need for a repair round-trip.
+        # We also set `think: false` so reasoning-capable models (e.g. qwen3)
+        # don't spend the output budget on hidden thoughts.
+        started_at = perf_counter()
+        timeout_seconds = options.timeout_seconds or self._effective_timeout_seconds()
+        payload: dict[str, object] = {
+            "model": options.model,
+            "messages": [{"role": message.role, "content": message.content} for message in messages],
+            "stream": False,
+            "think": False,
+            "format": schema.model_json_schema(),
+            "options": {"temperature": options.temperature},
+        }
+        if options.max_tokens is not None:
+            payload["options"]["num_predict"] = options.max_tokens  # type: ignore[index]
+        logger.info(
+            "Structured chat request started provider=ollama model=%s request_id=%s schema=%s",
+            options.model,
+            options.request_id,
+            schema.__name__,
+        )
+        try:
+            response = self._client.post(
+                "/api/chat",
+                headers=_request_headers(options.request_id),
+                json=payload,
+                timeout=timeout_seconds,
+            )
+            response.raise_for_status()
+        except Exception as exc:
+            duration_ms = round((perf_counter() - started_at) * 1000, 2)
+            logger.exception(
+                "Structured chat request failed provider=ollama model=%s request_id=%s duration_ms=%s",
+                options.model,
+                options.request_id,
+                duration_ms,
+            )
+            raise provider_request_error(
+                exc,
+                provider_name="ollama",
+                base_url=str(self._client.base_url),
+                timeout_seconds=timeout_seconds,
+                model_name=options.model,
+            ) from exc
+        duration_ms = round((perf_counter() - started_at) * 1000, 2)
+        logger.info(
+            "Structured chat request completed provider=ollama model=%s request_id=%s duration_ms=%s",
+            options.model,
+            options.request_id,
+            duration_ms,
+        )
+        try:
+            data = response.json()
+        except Exception as exc:
+            raise provider_response_error(
+                exc,
+                provider_name="ollama",
+                model_name=options.model,
+                context="chat response body",
+            ) from exc
+        message = data.get("message") or {}
+        raw_content = message.get("content") if isinstance(message, dict) else None
+        if not isinstance(raw_content, str) or not raw_content.strip():
+            raise ServiceError(
+                status_code=502,
+                error="provider_empty_response",
+                detail=(
+                    f"Ollama returned an empty structured response for schema '{schema.__name__}'. "
+                    f"done_reason={data.get('done_reason')}"
+                ),
+                retryable=True,
+                service="ollama",
+                extra={"schema": schema.__name__},
+            )
+        try:
+            parsed = json.loads(raw_content)
+        except json.JSONDecodeError as exc:
+            raise ServiceError(
+                status_code=502,
+                error="provider_schema_mismatch",
+                detail=(
+                    f"Ollama structured response was not valid JSON for schema '{schema.__name__}': {exc}"
+                ),
+                retryable=True,
+                service="ollama",
+                extra={"schema": schema.__name__},
+            ) from exc
+        sanitized = _sanitize_schema_artifacts(parsed)
+        try:
+            return schema.model_validate(sanitized)
+        except ValidationError as exc:
+            raise ServiceError(
+                status_code=502,
+                error="provider_schema_mismatch",
+                detail=(
+                    f"Ollama structured response did not validate against schema '{schema.__name__}': {exc}"
+                ),
+                retryable=True,
+                service="ollama",
+                extra={"schema": schema.__name__},
             ) from exc
 
     def _effective_timeout_seconds(self) -> float:
@@ -313,6 +432,16 @@ def _request_headers(request_id: str | None) -> dict[str, str]:
     if request_id:
         headers["X-Request-Id"] = request_id
     return headers
+
+
+def _extract_ollama_chat_content(payload: dict[str, object]) -> str:
+    message = payload.get("message")
+    if not isinstance(message, dict):
+        raise ValueError("Ollama response did not include a message object.")
+    content = message.get("content")
+    if isinstance(content, str):
+        return _strip_thinking_tags(content)
+    raise ValueError("Ollama response content was not a string.")
 
 
 def _extract_chat_content(payload: dict[str, object]) -> str:

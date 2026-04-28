@@ -128,8 +128,13 @@ class EmbeddingModel(ABC):
         raise NotImplementedError
 
 
+def _strip_thinking_tags(text: str) -> str:
+    import re
+    return re.sub(r"<think>.*?</think>", "", text, flags=re.DOTALL).strip()
+
+
 def _extract_json(raw: str) -> str:
-    text = raw.strip()
+    text = _strip_thinking_tags(raw)
     if text.startswith("```"):
         parts = text.split("```")
         for part in parts:
@@ -162,7 +167,6 @@ def _sanitize_schema_artifacts(value: Any) -> Any:
         cleaned_items = []
         for item in value:
             cleaned = _sanitize_schema_artifacts(item)
-            # Drop schema placeholders like {"$ref": "..."} that become empty objects.
             if isinstance(cleaned, dict) and not cleaned:
                 continue
             cleaned_items.append(cleaned)

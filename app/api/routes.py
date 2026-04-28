@@ -25,18 +25,24 @@ from app.schemas.contracts import (
     ChatRespondDto,
     ChatRespondRequest,
     CommentSummaryDto,
+    EstimatePointsRequest,
+    EstimatePointsResultDto,
     IntakeFormDraftDto,
     IntakeFormDraftRequest,
     IntakeTriageDto,
     IntakeTriageRequest,
     IssueSummaryRequest,
     OperationAcceptedDto,
+    SuggestSprintScopeRequest,
+    SuggestSprintScopeResultDto,
     PlanGenerateRequest,
     PlanReviseRequest,
     SearchQueryRequest,
     SemanticSearchDto,
     SprintReportNarrativeDto,
     SprintReportRequest,
+    StoryPointEstimateRequest,
+    StoryPointEstimateResultDto,
 )
 from app.tasks.indexing import queue_reindex_project
 
@@ -150,6 +156,24 @@ def semantic_search(
     return runtime.workflow_service.execute_semantic_search(db, request)
 
 
+@router.post("/issues/estimate-points", response_model=AiExecuteResponse[EstimatePointsResultDto])
+def estimate_story_points(
+    request: AiExecuteRequest[EstimatePointsRequest],
+    db: Annotated[Session, Depends(get_db_session)],
+    runtime: Annotated[ServiceRuntime, Depends(get_service_runtime)],
+) -> AiExecuteResponse[EstimatePointsResultDto]:
+    return runtime.workflow_service.execute_estimate_story_points(db, request)
+
+
+@router.post("/sprints/suggest-scope", response_model=AiExecuteResponse[SuggestSprintScopeResultDto])
+def suggest_sprint_scope(
+    request: AiExecuteRequest[SuggestSprintScopeRequest],
+    db: Annotated[Session, Depends(get_db_session)],
+    runtime: Annotated[ServiceRuntime, Depends(get_service_runtime)],
+) -> AiExecuteResponse[SuggestSprintScopeResultDto]:
+    return runtime.workflow_service.execute_suggest_sprint_scope(db, request)
+
+
 @router.post("/assignment/suggest", response_model=AiExecuteResponse[AssignmentSuggestionResultDto])
 def assignment_suggest(
     request: AiExecuteRequest[AssignmentSuggestionRequest],
@@ -191,6 +215,15 @@ def intake_form_draft(
 @router.post("/events/index-sync", status_code=status.HTTP_202_ACCEPTED)
 def ingest_domain_event(event: AiIndexSyncEventDto) -> None:
     dispatch_domain_event(event)
+
+
+@router.post("/stories/estimate-points", response_model=AiExecuteResponse[StoryPointEstimateResultDto])
+def story_estimate_points(
+    request: AiExecuteRequest[StoryPointEstimateRequest],
+    db: Annotated[Session, Depends(get_db_session)],
+    runtime: Annotated[ServiceRuntime, Depends(get_service_runtime)],
+) -> AiExecuteResponse[StoryPointEstimateResultDto]:
+    return runtime.workflow_service.execute_story_point_estimate(db, request)
 
 
 @router.post(
