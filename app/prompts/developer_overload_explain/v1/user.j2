@@ -1,0 +1,29 @@
+Explain this deterministic developer overload result for a project manager.
+
+Developer: {{ metrics.developer_name }}
+Status: {{ metrics.overload_status }}
+Score: {{ metrics.overload_score }}
+Confidence: {{ metrics.confidence }}
+Assigned story points: {{ metrics.assigned_story_points }}
+Personal average velocity: {{ metrics.personal_average_velocity }}
+Active issue count: {{ metrics.active_issue_count }}
+In-progress issue count: {{ metrics.in_progress_issue_count }}
+High-priority issue count: {{ metrics.high_priority_issue_count }}
+Blocked issue count: {{ metrics.blocked_issue_count }}
+Overdue issue count: {{ metrics.overdue_issue_count }}
+Global workload status: {{ metrics.global_workload_status }}
+Sprint workload status: {{ metrics.sprint_workload_status }}
+
+Deterministic reasons:
+{% if metrics.reasons %}
+{% for reason in metrics.reasons[:8] %}
+- {{ reason }}
+{% endfor %}
+{% else %}
+- No deterministic reasons were provided.
+{% endif %}
+
+Return:
+- summary: one short sentence.
+- topCauses: 1 to 3 concise causes from the provided metrics/reasons only.
+- recommendations: 1 to 3 practical manager actions.

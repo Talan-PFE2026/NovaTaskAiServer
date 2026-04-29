@@ -19,6 +19,8 @@ from app.schemas.contracts import (
     AiExecuteResponse,
     AiIndexSyncEventDto,
     CommentSummaryDto,
+    DeveloperOverloadExplainRequest,
+    DeveloperOverloadExplanationDto,
     IssueSummaryRequest,
     SemanticSearchDto,
     SemanticSearchResultDto,
@@ -33,6 +35,7 @@ class RecordingWorkflowService:
         self.semantic_search_calls: list[tuple[object, AiExecuteRequest[SearchQueryRequest]]] = []
         self.comment_summary_calls: list[tuple[object, AiExecuteRequest[IssueSummaryRequest], str]] = []
         self.story_point_calls: list[tuple[object, AiExecuteRequest[StoryPointEstimateRequest]]] = []
+        self.developer_overload_explain_calls: list[tuple[object, AiExecuteRequest[DeveloperOverloadExplainRequest]]] = []
 
     def execute_semantic_search(
         self,
@@ -103,6 +106,26 @@ class RecordingWorkflowService:
                 estimated_points=5,
                 reasoning="The endpoint touches routing, validation, and persistence.",
                 confidence="HIGH",
+            ),
+        )
+
+    def execute_developer_overload_explain(
+        self,
+        db: object,
+        request: AiExecuteRequest[DeveloperOverloadExplainRequest],
+    ) -> AiExecuteResponse[DeveloperOverloadExplanationDto]:
+        self.developer_overload_explain_calls.append((db, request))
+        return AiExecuteResponse[DeveloperOverloadExplanationDto](
+            suggestion_id="suggestion-developer-overload-1",
+            feature="developer-overload-explain",
+            status="READY",
+            provider="nvidia",
+            model="explain-model",
+            prompt_version="v1",
+            result=DeveloperOverloadExplanationDto(
+                summary="Maya is overloaded mainly because committed work exceeds recent velocity.",
+                top_causes=["Assigned story points exceed recent velocity."],
+                recommendations=["Rebalance one high-priority issue before adding more work."],
             ),
         )
 
@@ -364,3 +387,55 @@ def test_story_point_estimate_routes_request_to_workflow(
         description="Cover route wiring and auth behavior.",
         acceptance_criteria="Returns a deterministic estimate response.",
     )
+
+
+def test_developer_overload_explain_routes_request_to_workflow(
+    runtime: tuple[SimpleNamespace, RecordingWorkflowService],
+) -> None:
+    _, workflow_service = runtime
+    db_session = object()
+    request = AiExecuteRequest[DeveloperOverloadExplainRequest](
+        request_id="req-dev-overload-1",
+        feature="developer-overload-explain",
+        project_id="project-7",
+        actor=AiActorDto(user_id="manager-1", email="manager@example.com", project_role="MANAGER"),
+        payload=DeveloperOverloadExplainRequest(
+            developer_name="Maya Chen",
+            overload_status="OVERLOADED",
+            overload_score=Decimal("82.5"),
+            confidence="MEDIUM",
+            assigned_story_points=21,
+            personal_average_velocity=Decimal("8.67"),
+            active_issue_count=4,
+            in_progress_issue_count=2,
+            high_priority_issue_count=2,
+            blocked_issue_count=1,
+            overdue_issue_count=0,
+            global_workload_status="OVERLOADED",
+            sprint_workload_status="OVERLOADED",
+            reasons=["Assigned 21 story points against an average velocity of 8.67 story points."],
+        ),
+    )
+
+    with _client(db_session=db_session) as client:
+        response = client.post(
+            "/v1/workload/developer/explain",
+            headers=_internal_headers(),
+            json=request.model_dump(by_alias=True, exclude_none=True, mode="json"),
+        )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["feature"] == "developer-overload-explain"
+    assert body["result"] == {
+        "summary": "Maya is overloaded mainly because committed work exceeds recent velocity.",
+        "topCauses": ["Assigned story points exceed recent velocity."],
+        "recommendations": ["Rebalance one high-priority issue before adding more work."],
+    }
+
+    assert len(workflow_service.developer_overload_explain_calls) == 1
+    db, captured_request = workflow_service.developer_overload_explain_calls[0]
+    assert db is db_session
+    assert captured_request.request_id == "req-dev-overload-1"
+    assert captured_request.payload.developer_name == "Maya Chen"
+    assert captured_request.payload.overload_score == Decimal("82.5")

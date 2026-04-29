@@ -38,6 +38,8 @@ from app.schemas.contracts import (
     ChatRespondDto,
     ChatRespondRequest,
     CommentSummaryDto,
+    DeveloperOverloadExplainRequest,
+    DeveloperOverloadExplanationDto,
     EpicLiteDto,
     DraftIssueRequest,
     DraftProjectRequest,
@@ -3848,4 +3850,27 @@ class WorkflowService:
             ),
             prompt_context={"story": request.payload},
             entity_id=request.request_id,
+        )
+
+    def execute_developer_overload_explain(
+        self,
+        db: Session,
+        request: AiExecuteRequest[DeveloperOverloadExplainRequest],
+    ) -> AiExecuteResponse[DeveloperOverloadExplanationDto]:
+        return self._execute_structured(
+            db,
+            request,
+            response_model=DeveloperOverloadExplanationDto,
+            plan=FeaturePlan(
+                feature="developer-overload-explain",
+                prompt_feature="developer_overload_explain",
+                prompt_version="v1",
+                model_tier="fast",
+                entity_type="DEVELOPER_OVERLOAD",
+                fallback_model_tiers=("reasoning",),
+                max_output_tokens=260,
+                provider_timeout_seconds=20.0,
+            ),
+            prompt_context={"metrics": request.payload},
+            entity_id=request.payload.developer_name,
         )

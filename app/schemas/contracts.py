@@ -27,6 +27,7 @@ FeatureName = Literal[
     "story-point-estimate",
     "estimate-story-points",
     "suggest-sprint-scope",
+    "developer-overload-explain",
 ]
 ProviderName = Literal["ollama", "nvidia"]
 
@@ -932,3 +933,31 @@ class StoryPointEstimateResultDto(NovaTaskBaseModel):
     estimated_points: int = Field(..., description="Estimated story points (Fibonacci: 1,2,3,5,8,13,21)")
     reasoning: str = Field(..., description="Reasoning behind the estimation")
     confidence: Literal["LOW", "MEDIUM", "HIGH"] = Field(..., description="Confidence level of the estimation")
+
+
+class DeveloperOverloadExplainRequest(NovaTaskBaseModel):
+    developer_name: str
+    overload_status: str
+    overload_score: Decimal
+    confidence: Literal["LOW", "MEDIUM", "HIGH"]
+    assigned_story_points: int
+    personal_average_velocity: Decimal
+    active_issue_count: int
+    in_progress_issue_count: int
+    high_priority_issue_count: int
+    blocked_issue_count: int
+    overdue_issue_count: int
+    global_workload_status: str
+    sprint_workload_status: str
+    reasons: list[str] = Field(default_factory=list)
+
+
+class DeveloperOverloadExplanationDto(NovaTaskBaseModel):
+    summary: str = Field(..., max_length=280)
+    top_causes: list[str] = Field(default_factory=list, max_length=3)
+    recommendations: list[str] = Field(default_factory=list, max_length=3)
+
+    @field_validator("top_causes", "recommendations")
+    @classmethod
+    def trim_items(cls, value: list[str]) -> list[str]:
+        return [item.strip()[:180] for item in value if item and item.strip()][:3]

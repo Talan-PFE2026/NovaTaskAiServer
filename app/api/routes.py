@@ -25,6 +25,8 @@ from app.schemas.contracts import (
     ChatRespondDto,
     ChatRespondRequest,
     CommentSummaryDto,
+    DeveloperOverloadExplainRequest,
+    DeveloperOverloadExplanationDto,
     EstimatePointsRequest,
     EstimatePointsResultDto,
     IntakeFormDraftDto,
@@ -224,6 +226,15 @@ def story_estimate_points(
     runtime: Annotated[ServiceRuntime, Depends(get_service_runtime)],
 ) -> AiExecuteResponse[StoryPointEstimateResultDto]:
     return runtime.workflow_service.execute_story_point_estimate(db, request)
+
+
+@router.post("/workload/developer/explain", response_model=AiExecuteResponse[DeveloperOverloadExplanationDto])
+def developer_overload_explain(
+    request: AiExecuteRequest[DeveloperOverloadExplainRequest],
+    db: Annotated[Session, Depends(get_db_session)],
+    runtime: Annotated[ServiceRuntime, Depends(get_service_runtime)],
+) -> AiExecuteResponse[DeveloperOverloadExplanationDto]:
+    return runtime.workflow_service.execute_developer_overload_explain(db, request)
 
 
 @router.post(
