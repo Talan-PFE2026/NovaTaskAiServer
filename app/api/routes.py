@@ -34,6 +34,8 @@ from app.schemas.contracts import (
     IntakeTriageDto,
     IntakeTriageRequest,
     IssueSummaryRequest,
+    OnboardingBriefingDto,
+    OnboardingBriefingRequest,
     OperationAcceptedDto,
     SuggestSprintScopeRequest,
     SuggestSprintScopeResultDto,
@@ -195,6 +197,15 @@ def sprint_report(
 ) -> AiExecuteResponse[SprintReportNarrativeDto]:
     sprint_id = _required_payload_id(request.payload.sprint_id, "sprintId")
     return runtime.workflow_service.execute_sprint_report(db, request, sprint_id)
+
+
+@router.post("/projects/onboarding-briefing", response_model=AiExecuteResponse[OnboardingBriefingDto])
+def onboarding_briefing(
+    request: AiExecuteRequest[OnboardingBriefingRequest],
+    db: Annotated[Session, Depends(get_db_session)],
+    runtime: Annotated[ServiceRuntime, Depends(get_service_runtime)],
+) -> AiExecuteResponse[OnboardingBriefingDto]:
+    return runtime.workflow_service.execute_onboarding_briefing(db, request)
 
 
 @router.post("/intake/triage", response_model=AiExecuteResponse[IntakeTriageDto])

@@ -43,3 +43,33 @@ def test_sprint_overload_prompt_handles_missing_optional_carryover_metrics() -> 
 
     assert "Carryover issues: not available" in user_prompt
     assert "Carryover ratio: not available" in user_prompt
+
+
+def test_onboarding_briefing_prompt_renders_snake_case_context() -> None:
+    registry = PromptRegistry(Path("app/prompts"))
+
+    _, user_prompt, _ = registry.render(
+        "onboarding_briefing",
+        "v1",
+        {
+            "context": {
+                "project": {"id": "project-1", "name": "NovaTask", "description": "Planning workspace"},
+                "member_id": "member-1",
+                "member_display_name": "Amina",
+                "member_project_role": "CONTRIBUTOR",
+                "member_skills": ["Angular"],
+                "active_sprint": None,
+                "active_epics": [],
+                "member_focus": [],
+                "recent_audit": [],
+                "top_commenters": [],
+                "team_pointer_candidates": [],
+                "project_maturity": "EMPTY",
+            },
+            "audience": "SELF",
+            "project_maturity": "EMPTY",
+        },
+    )
+
+    assert 'member "Amina"' in user_prompt
+    assert "The project has no real activity yet" in user_prompt

@@ -30,6 +30,7 @@ FeatureName = Literal[
     "suggest-sprint-scope",
     "developer-overload-explain",
     "sprint-overload-explain",
+    "onboarding-briefing",
 ]
 ProviderName = Literal["ollama", "nvidia", "groq", "cloudflare"]
 
@@ -582,6 +583,184 @@ class SprintReportNarrativeDto(NovaTaskBaseModel):
     delivery_highlights: list[str] = Field(default_factory=list)
     blockers_and_risks: list[str] = Field(default_factory=list)
     recommendations: list[str] = Field(default_factory=list)
+
+
+# ──────────────────────────────────────────────────────────────────────────
+# Onboarding briefing
+# ──────────────────────────────────────────────────────────────────────────
+
+
+BriefingBulletSource = Literal["SPRINT", "EPIC", "ISSUE", "AUDIT", "COMMENT", "INFERRED"]
+TeammatePointerSource = Literal["ROLE", "EPIC_OWNER", "ASSIGNEE", "RECENT_COMMENTER", "SKILL_MATCH"]
+BriefingAudience = Literal["SELF", "ON_BEHALF_OF"]
+ProjectMaturity = Literal["EMPTY", "EARLY", "ACTIVE"]
+WatchOutSeverity = Literal["INFO", "WARNING", "CRITICAL"]
+
+
+class OnboardingBriefingRequest(NovaTaskBaseModel):
+    project_id: str | None = None
+    member_id: str
+    audience: BriefingAudience
+
+
+class BriefingBulletDto(NovaTaskBaseModel):
+    text: str
+    source: BriefingBulletSource
+    source_refs: list[str] = Field(default_factory=list)
+
+
+class TeammatePointerDto(NovaTaskBaseModel):
+    user_id: str
+    display_name: str
+    role: str
+    source: TeammatePointerSource
+    reason: str
+
+
+class WatchOutDto(NovaTaskBaseModel):
+    text: str
+    severity: WatchOutSeverity = "INFO"
+    source: BriefingBulletSource
+    source_refs: list[str] = Field(default_factory=list)
+
+
+class YourFocusDto(NovaTaskBaseModel):
+    open_issue_ids: list[str] = Field(default_factory=list)
+    suggested_first_steps: list[BriefingBulletDto] = Field(default_factory=list)
+
+
+class SprintBriefDto(NovaTaskBaseModel):
+    id: str
+    name: str
+    goal: str | None = None
+    start_date: str | None = None
+    end_date: str | None = None
+    completion_pct: float | None = None
+
+
+class EpicBriefDto(NovaTaskBaseModel):
+    id: str
+    title: str
+    status: str
+    why_it_matters: str
+
+
+class OnboardingBriefingDto(NovaTaskBaseModel):
+    headline: str
+    project_summary: str
+    active_sprint: SprintBriefDto | None = None
+    active_epics: list[EpicBriefDto] = Field(default_factory=list)
+    recent_updates: list[BriefingBulletDto] = Field(default_factory=list)
+    your_focus: YourFocusDto | None = None
+    watch_outs: list[WatchOutDto] = Field(default_factory=list)
+    team_pointers: list[TeammatePointerDto] = Field(default_factory=list)
+    suggested_next_steps: list[BriefingBulletDto] = Field(default_factory=list)
+    source_warnings: list[str] = Field(default_factory=list)
+    project_maturity: ProjectMaturity = "EMPTY"
+    audience: BriefingAudience = "SELF"
+    generated_at: str = ""
+
+    @field_validator("recent_updates")
+    @classmethod
+    def reject_inferred_recent_updates(cls, value: list[BriefingBulletDto]) -> list[BriefingBulletDto]:
+        # Inferred bullets in recent_updates would be hallucinated changes — disallow.
+        for bullet in value:
+            if bullet.source == "INFERRED":
+                raise ValueError("recent_updates bullets must not use the INFERRED source.")
+        return value
+
+
+class AiBriefingProjectDto(NovaTaskBaseModel):
+    id: str
+    name: str
+    description: str | None = None
+
+
+class AiBriefingSprintDto(NovaTaskBaseModel):
+    id: str
+    name: str
+    goal: str | None = None
+    status: str
+    start_date: str | None = None
+    end_date: str | None = None
+    total_issue_count: int = 0
+    done_issue_count: int = 0
+    completion_pct: float | None = None
+
+
+class AiBriefingEpicDto(NovaTaskBaseModel):
+    id: str
+    title: str
+    description: str | None = None
+    status: str
+    total_issue_count: int = 0
+    open_issue_count: int = 0
+    assignee_id: str | None = None
+    assignee_display_name: str | None = None
+
+
+class AiBriefingFocusIssueDto(NovaTaskBaseModel):
+    issue_id: str
+    title: str
+    description: str | None = None
+    status: str
+    priority: str
+    type: str
+    epic_id: str | None = None
+    epic_title: str | None = None
+    sprint_id: str | None = None
+    due_date: str | None = None
+    story_points: int | None = None
+
+
+class AiBriefingAuditEntryDto(NovaTaskBaseModel):
+    audit_id: str
+    action: str
+    entity_type: str
+    entity_id: str
+    field: str | None = None
+    old_value: str | None = None
+    new_value: str | None = None
+    actor_id: str | None = None
+    actor_display_name: str | None = None
+    timestamp: datetime | None = None
+
+
+class AiBriefingTopCommenterDto(NovaTaskBaseModel):
+    user_id: str
+    display_name: str | None = None
+    comment_count: int = 0
+
+
+class AiBriefingTeammateCandidateDto(NovaTaskBaseModel):
+    user_id: str
+    display_name: str | None = None
+    role: str
+    source: TeammatePointerSource
+    evidence_label: str
+
+
+class AiBriefingWatchOutDto(NovaTaskBaseModel):
+    text: str
+    severity: WatchOutSeverity = "INFO"
+    source: BriefingBulletSource
+    source_refs: list[str] = Field(default_factory=list)
+
+
+class AiOnboardingContextDto(NovaTaskBaseModel):
+    project: AiBriefingProjectDto
+    member_id: str
+    member_display_name: str | None = None
+    member_project_role: str
+    member_skills: list[str] = Field(default_factory=list)
+    active_sprint: AiBriefingSprintDto | None = None
+    active_epics: list[AiBriefingEpicDto] = Field(default_factory=list)
+    member_focus: list[AiBriefingFocusIssueDto] = Field(default_factory=list)
+    recent_audit: list[AiBriefingAuditEntryDto] = Field(default_factory=list)
+    top_commenters: list[AiBriefingTopCommenterDto] = Field(default_factory=list)
+    team_pointer_candidates: list[AiBriefingTeammateCandidateDto] = Field(default_factory=list)
+    watch_outs: list[AiBriefingWatchOutDto] = Field(default_factory=list)
+    project_maturity: ProjectMaturity = "EMPTY"
 
 
 class IntakeFormDraftFieldDto(NovaTaskBaseModel):

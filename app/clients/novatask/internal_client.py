@@ -11,6 +11,7 @@ from app.schemas.contracts import (
     AiAttachmentDownloadDto,
     AiIntakeSubmissionContextDto,
     AiIssueContextDto,
+    AiOnboardingContextDto,
     AiPlannerContextDto,
     AiProjectMembersDto,
     AiProjectSnapshotDto,
@@ -107,6 +108,20 @@ class NovaTaskInternalClient:
     ) -> AiSprintContextDto:
         return AiSprintContextDto.model_validate(
             self._get(f"/internal/ai/projects/{project_id}/sprints/{sprint_id}", request_id),
+        )
+
+    def get_onboarding_context(
+        self,
+        project_id: str,
+        member_id: str,
+        request_id: str | None,
+    ) -> AiOnboardingContextDto:
+        return AiOnboardingContextDto.model_validate(
+            self._get(
+                f"/internal/ai/projects/{project_id}/onboarding-context",
+                request_id,
+                params={"memberId": member_id},
+            ),
         )
 
     def get_intake_submission(
