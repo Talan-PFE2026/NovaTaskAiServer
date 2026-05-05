@@ -66,7 +66,6 @@ def test_onboarding_briefing_prompt_renders_snake_case_context() -> None:
                 "team_pointer_candidates": [],
                 "project_maturity": "EMPTY",
             },
-            "audience": "SELF",
             "project_maturity": "EMPTY",
         },
     )

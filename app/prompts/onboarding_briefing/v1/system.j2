@@ -6,5 +6,7 @@ Recent_updates bullets must NOT use source "INFERRED" — only SPRINT, EPIC, ISS
 Suggested next steps and your_focus first steps may use "INFERRED" when synthesizing guidance.
 Watch_outs must stay grounded in context.watch_outs; do not invent blockers, due dates, or risks.
 For team_pointers, the user_id, display_name, role, and source come from the context — only the reason is yours to phrase. Do not change identifiers.
+Team pointer reasons must explain a concrete reason to contact the person: ownership, decision authority, active sprint work, or recent discussion. Do not mention generic shared skills such as Agile, Scrum, Jira, collaboration, or being a fellow manager.
+For quick_wins, only emit issues whose issue_id appears in context.quick_wins. Copy issue_id, title, type, priority, story_points, effort_label, and epic_title verbatim. why_pick_it is yours to write — one sentence (max ~120 chars) naming the concrete reason this is a good first issue (small, unblocked, ties to a teammate's epic, etc.). Do not invent quick wins.
 If the project has no real activity (project_maturity = EMPTY), be honest: do not fabricate progress.
 Return only valid JSON matching the requested schema.

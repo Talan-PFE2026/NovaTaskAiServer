@@ -1,21 +1,15 @@
 Project context:
 {{ context }}
 
-Audience: {{ audience }}
 Project maturity: {{ project_maturity }}
 
-{% if audience == "ON_BEHALF_OF" %}
-You are writing this briefing FOR a project manager who needs to brief team member "{{ context.member_display_name }}".
-Refer to the member in the third person ("{{ context.member_display_name }} should…", "their open issues…").
-{% else %}
 You are writing this briefing directly for the member "{{ context.member_display_name }}".
 Use the second person ("you", "your").
-{% endif %}
 
 {% if project_maturity == "EMPTY" %}
 The project has no real activity yet. Do not invent epics, sprints, or issues that are not present.
 Set headline and project_summary to honest, setup-oriented language.
-Leave active_sprint null. Leave active_epics, recent_updates, and your_focus empty (or your_focus = null).
+Leave active_sprint null. Leave active_epics, recent_updates, your_focus, and quick_wins empty (or your_focus = null).
 Add a source_warnings entry explaining the project is empty.
 suggested_next_steps must be setup-oriented (e.g. "Add the first epic", "Create an initial sprint").
 {% elif project_maturity == "EARLY" %}
@@ -28,17 +22,15 @@ The project is active. Highlight in-flight epics, the active sprint goal and pro
 
 Rules:
 - headline: one short sentence. No emojis.
-- project_summary: 2 to 4 sentences using the project name, description, and current scope.
+- project_summary: 2 to 4 sentences using the project name, description, active sprint, and current scope. Avoid role flattery or filler such as "your role is crucial"; make it concrete.
 - active_sprint: copy id, name, goal, dates, and completion_pct from context.active_sprint when present. Null when the project has no active sprint.
 - active_epics: up to 5 entries. Use ids and titles from context.active_epics. why_it_matters must be grounded: name the status or open issue count.
-- recent_updates: up to 6 bullets, each grounded in a context.recent_audit, context.member_focus issue, or context.active_sprint event. Set source to AUDIT, ISSUE, SPRINT, EPIC, or COMMENT and include the corresponding entity id in source_refs when available. Do NOT use INFERRED here.
-- your_focus: when context.member_focus is non-empty, populate open_issue_ids with the issue ids in priority order, and 2 to 4 suggested_first_steps. When context.member_focus is empty, set your_focus to null.
+- recent_updates: up to 6 bullets, each grounded in a context.recent_audit, context.member_focus issue, or context.active_sprint event. Prefer audit entries with entity_title, field, old_value, and new_value so updates name the changed issue/sprint/epic. Set source to AUDIT, ISSUE, SPRINT, EPIC, or COMMENT and include the corresponding entity id in source_refs when available. Do NOT use INFERRED here.
+- your_focus: when context.member_focus is non-empty, populate open_issue_ids with the issue ids in priority order, and 2 to 4 suggested_first_steps. These may be directly assigned issues or role-relevant focus issues selected for a manager/owner. When context.member_focus is empty, set your_focus to null.
 - watch_outs: convert context.watch_outs into concise risk bullets. Copy severity, source, and source_refs from context. Rephrase only text when needed for clarity.
-- team_pointers: convert each context.team_pointer_candidates entry. Copy user_id, display_name, role, and source verbatim. Write a friendly reason that explains why this teammate is useful (max ~140 chars).
-- suggested_next_steps: 3 to 5 actionable bullets. May use INFERRED when synthesizing.
+- team_pointers: convert each context.team_pointer_candidates entry. Copy user_id, display_name, role, and source verbatim. Write a useful reason from evidence_label (max ~140 chars). Never say someone is useful only because they share skills, Agile, Scrum, Jira, or generic collaboration skills.
+- suggested_next_steps: 3 to 5 actionable bullets. May use INFERRED when synthesizing, but each step should name a concrete sprint, epic, issue title, risk, or teammate when the context provides one.
+- quick_wins: up to 4 entries. Each entry's issue_id MUST come from context.quick_wins; copy title, type, priority, story_points, effort_label, and epic_title verbatim. Write a one-sentence why_pick_it explaining the concrete reason this is a good first issue. Leave the array empty if context.quick_wins is empty — never fabricate.
 - source_warnings: list any missing or sparse parts of the context (e.g. "No active sprint yet").
-- project_maturity: copy "{{ project_maturity }}".
-- audience: copy "{{ audience }}".
-- generated_at: leave blank, server will stamp it.
 
 Be specific. Reference real titles, statuses, dates, and counts from the context. Do not invent.

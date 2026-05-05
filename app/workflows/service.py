@@ -39,6 +39,7 @@ from app.schemas.contracts import (
     ChatIntentDto,
     ChatRespondDto,
     ChatRespondRequest,
+    ChecklistItemDto,
     CommentSummaryDto,
     DeveloperOverloadExplainRequest,
     DeveloperOverloadExplanationDto,
@@ -51,6 +52,7 @@ from app.schemas.contracts import (
     EstimatePointsResultDto,
     FeatureName,
     EpicBriefDto,
+    GlossaryEntryDto,
     IntakeFormDraftDto,
     IntakeFormDraftFieldDto,
     IntakeFormDraftRequest,
@@ -60,12 +62,17 @@ from app.schemas.contracts import (
     IssueEstimate,
     IssueSummaryDto,
     IssueSummaryRequest,
+    KeyResourceDto,
     OnboardingBriefingDto,
+    OnboardingBriefingLlmDto,
     OnboardingBriefingRequest,
     PlanGenerateRequest,
     PlanReviseRequest,
     PlannerAttachmentDto,
+    QuickWinDto,
+    SkillAlignmentDto,
     SprintBriefDto,
+    SprintCadenceDto,
     TeammatePointerDto,
     WatchOutDto,
     ProjectCopilotChatRequest,
@@ -1330,7 +1337,6 @@ class WorkflowService:
     ) -> AiExecuteResponse[OnboardingBriefingDto]:
         project_id = self._require_project_id(request)
         member_id = request.payload.member_id
-        audience = request.payload.audience
         context = self.internal_client.get_onboarding_context(
             project_id,
             member_id,
@@ -1341,6 +1347,7 @@ class WorkflowService:
             candidate.user_id: candidate
             for candidate in context.team_pointer_candidates
         }
+        quick_win_lookup = {win.issue_id: win for win in context.quick_wins}
         source_warning_added = False
 
         active_sprint_ids = {context.active_sprint.id} if context.active_sprint else set()
@@ -1377,7 +1384,49 @@ class WorkflowService:
             refs = _valid_source_refs(watch_out.source, watch_out.source_refs)
             return watch_out.model_copy(update={"source_refs": refs})
 
-        def _stamp_and_fix_pointers(model: OnboardingBriefingDto) -> OnboardingBriefingDto:
+        # Deterministic pass-throughs — server-of-truth values overwrite whatever the LLM emits.
+        sprint_cadence = (
+            SprintCadenceDto(
+                days_remaining=context.sprint_cadence.days_remaining,
+                sprint_length_days=context.sprint_cadence.sprint_length_days,
+                recent_velocities=list(context.sprint_cadence.recent_velocities),
+                average_velocity=context.sprint_cadence.average_velocity,
+            )
+            if context.sprint_cadence is not None
+            else None
+        )
+        skill_alignment = (
+            SkillAlignmentDto(
+                matching_skills=list(context.skill_alignment.matching_skills),
+                suggested_skills=list(context.skill_alignment.suggested_skills),
+            )
+            if context.skill_alignment is not None
+            else SkillAlignmentDto()
+        )
+        glossary = [
+            GlossaryEntryDto(term=entry.term, kind=entry.kind, definition=entry.definition)
+            for entry in context.glossary
+        ]
+        key_resources = [
+            KeyResourceDto(
+                label=resource.label,
+                deep_link=resource.deep_link,
+                description=resource.description,
+                kind=resource.kind,
+            )
+            for resource in context.key_resources
+        ]
+        checklist = [
+            ChecklistItemDto(
+                id=item.id,
+                label=item.label,
+                deep_link=item.deep_link,
+                kind=item.kind,
+            )
+            for item in context.checklist_seed
+        ]
+
+        def _sanitize_llm(model: OnboardingBriefingLlmDto) -> OnboardingBriefingLlmDto:
             corrected_pointers: list[TeammatePointerDto] = []
             for pointer in model.team_pointers:
                 truth = candidate_lookup.get(pointer.user_id)
@@ -1392,6 +1441,21 @@ class WorkflowService:
                         "source": truth.source,
                     })
                 )
+            corrected_quick_wins: list[QuickWinDto] = []
+            for win in model.quick_wins:
+                truth = quick_win_lookup.get(win.issue_id)
+                if truth is None:
+                    # LLM fabricated a quick-win issue id — drop it.
+                    continue
+                corrected_quick_wins.append(win.model_copy(update={
+                    "issue_id": truth.issue_id,
+                    "title": truth.title,
+                    "type": truth.type,
+                    "priority": truth.priority,
+                    "story_points": truth.story_points,
+                    "effort_label": truth.effort_label,
+                    "epic_title": truth.epic_title,
+                }))
             recent_updates = [
                 bullet
                 for bullet in (_sanitize_bullet(item) for item in model.recent_updates)
@@ -1410,147 +1474,68 @@ class WorkflowService:
             source_warnings = list(model.source_warnings)
             if source_warning_added:
                 source_warnings.append("Some source links were removed because they did not match the project context.")
-            generated_at = datetime.now(UTC).isoformat()
             return model.model_copy(update={
                 "team_pointers": corrected_pointers,
+                "quick_wins": corrected_quick_wins,
                 "recent_updates": recent_updates,
                 "your_focus": your_focus,
                 "watch_outs": [_sanitize_watch_out(item) for item in model.watch_outs],
                 "suggested_next_steps": suggested_next_steps,
                 "source_warnings": source_warnings,
-                "audience": audience,
-                "project_maturity": context.project_maturity,
-                "generated_at": generated_at,
             })
 
-        try:
-            return self._execute_structured(
-                db,
-                request,
-                response_model=OnboardingBriefingDto,
-                plan=FeaturePlan(
-                    feature="onboarding-briefing",
-                    prompt_feature="onboarding_briefing",
-                    prompt_version="v1",
-                    model_tier="reasoning",
-                    fallback_model_tiers=("fast",),
-                    entity_type="PROJECT",
-                    max_output_tokens=1_500,
-                    provider_timeout_seconds=ONBOARDING_BRIEFING_PROVIDER_TIMEOUT_SECONDS,
-                ),
-                prompt_context={
-                    "context": context.as_dict(),
-                    "audience": audience,
-                    "project_maturity": context.project_maturity,
-                },
-                entity_id=project_id,
-                result_transform=_stamp_and_fix_pointers,
-            )
-        except Exception:
-            fallback = self._fallback_onboarding_briefing(context, audience)
-            return self._persist_without_generation(
-                db,
-                request,
-                fallback,
+        llm_response = self._execute_structured(
+            db,
+            request,
+            response_model=OnboardingBriefingLlmDto,
+            plan=FeaturePlan(
                 feature="onboarding-briefing",
+                prompt_feature="onboarding_briefing",
+                prompt_version="v1",
+                model_tier="reasoning",
+                fallback_model_tiers=("fast",),
                 entity_type="PROJECT",
-                entity_id=project_id,
-                warnings=["AI generation failed; returned a deterministic briefing from project context."],
-            )
-
-    def _fallback_onboarding_briefing(
-        self,
-        context: AiOnboardingContextDto,
-        audience: str,
-    ) -> OnboardingBriefingDto:
-        member_name = context.member_display_name or "this member"
-        on_behalf_of = audience == "ON_BEHALF_OF"
-        active_sprint = None
-        if context.active_sprint is not None:
-            active_sprint = SprintBriefDto(
-                id=context.active_sprint.id,
-                name=context.active_sprint.name,
-                goal=context.active_sprint.goal,
-                start_date=context.active_sprint.start_date,
-                end_date=context.active_sprint.end_date,
-                completion_pct=context.active_sprint.completion_pct,
-            )
-        active_epics = [
-            EpicBriefDto(
-                id=epic.id,
-                title=epic.title,
-                status=epic.status,
-                why_it_matters=f"{epic.open_issue_count} open issue(s) in this epic.",
-            )
-            for epic in context.active_epics[:5]
-        ]
-        your_focus = None
-        if context.member_focus:
-            your_focus = YourFocusDto(
-                open_issue_ids=[issue.issue_id for issue in context.member_focus],
-                suggested_first_steps=[
-                    BriefingBulletDto(
-                        text=f"Review \"{issue.title}\" ({issue.priority}, {issue.status}).",
-                        source="ISSUE",
-                        source_refs=[issue.issue_id],
-                    )
-                    for issue in context.member_focus[:3]
-                ],
-            )
-        warnings = ["Generated from deterministic project context because AI generation was unavailable."]
-        if context.project_maturity == "EMPTY":
-            warnings.append("Project has no real activity yet.")
-        if context.active_sprint is None:
-            warnings.append("No active sprint yet.")
-        if not context.member_focus:
-            warnings.append(f"No issues are currently assigned to {member_name if on_behalf_of else 'you'}.")
-
-        return OnboardingBriefingDto(
-            headline=f"Briefing for {member_name}" if on_behalf_of else f"Welcome to {context.project.name}",
-            project_summary=(
-                f"{member_name} is joining \"{context.project.name}\"."
-                if on_behalf_of
-                else f"You are joining \"{context.project.name}\"."
+                max_output_tokens=1_500,
+                provider_timeout_seconds=ONBOARDING_BRIEFING_PROVIDER_TIMEOUT_SECONDS,
             ),
-            active_sprint=active_sprint,
-            active_epics=active_epics,
-            recent_updates=[
-                BriefingBulletDto(
-                    text=f"{entry.actor_display_name or 'Someone'} {entry.action.lower().replace('_', ' ')} {entry.entity_type.lower()}.",
-                    source="AUDIT",
-                    source_refs=[entry.audit_id],
-                )
-                for entry in context.recent_audit[:5]
-            ],
-            your_focus=your_focus,
-            watch_outs=[
-                WatchOutDto(
-                    text=watch.text,
-                    severity=watch.severity,
-                    source=watch.source,
-                    source_refs=watch.source_refs,
-                )
-                for watch in context.watch_outs
-            ],
-            team_pointers=[
-                TeammatePointerDto(
-                    user_id=candidate.user_id,
-                    display_name=candidate.display_name or "Project teammate",
-                    role=candidate.role,
-                    source=candidate.source,
-                    reason=candidate.evidence_label,
-                )
-                for candidate in context.team_pointer_candidates
-            ],
-            suggested_next_steps=[
-                BriefingBulletDto(text="Open the backlog and review the highest-priority work.", source="INFERRED"),
-                BriefingBulletDto(text="Check the active sprint and clarify the current goal.", source="INFERRED"),
-                BriefingBulletDto(text="Ask the suggested teammates for context before taking on work.", source="INFERRED"),
-            ],
-            source_warnings=warnings,
+            prompt_context={
+                "context": context.as_dict(),
+                "project_maturity": context.project_maturity,
+            },
+            entity_id=project_id,
+            result_transform=_sanitize_llm,
+        )
+
+        llm_result = llm_response.result
+        public_result = OnboardingBriefingDto(
+            headline=llm_result.headline,
+            project_summary=llm_result.project_summary,
+            active_sprint=llm_result.active_sprint,
+            active_epics=llm_result.active_epics,
+            recent_updates=llm_result.recent_updates,
+            your_focus=llm_result.your_focus,
+            watch_outs=llm_result.watch_outs,
+            team_pointers=llm_result.team_pointers,
+            suggested_next_steps=llm_result.suggested_next_steps,
+            quick_wins=llm_result.quick_wins,
+            sprint_cadence=sprint_cadence,
+            skill_alignment=skill_alignment,
+            glossary=glossary,
+            key_resources=key_resources,
+            checklist=checklist,
+            source_warnings=llm_result.source_warnings,
             project_maturity=context.project_maturity,
-            audience=audience,
             generated_at=datetime.now(UTC).isoformat(),
+        )
+        return AiExecuteResponse[OnboardingBriefingDto](
+            suggestion_id=llm_response.suggestion_id,
+            feature=llm_response.feature,
+            status=llm_response.status,
+            provider=llm_response.provider,
+            model=llm_response.model,
+            prompt_version=llm_response.prompt_version,
+            warnings=llm_response.warnings,
+            result=public_result,
         )
 
     def execute_intake_triage(

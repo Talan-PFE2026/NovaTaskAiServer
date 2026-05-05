@@ -14,6 +14,7 @@ from app.schemas.contracts import (
     AiActorDto,
     AiBriefingFocusIssueDto,
     AiBriefingProjectDto,
+    AiBriefingQuickWinDto,
     AiBriefingTeammateCandidateDto,
     AiBriefingWatchOutDto,
     AiExecuteRequest,
@@ -21,7 +22,9 @@ from app.schemas.contracts import (
     BriefingBulletDto,
     EpicBriefDto,
     OnboardingBriefingDto,
+    OnboardingBriefingLlmDto,
     OnboardingBriefingRequest,
+    QuickWinDto,
     TeammatePointerDto,
     WatchOutDto,
     YourFocusDto,
@@ -38,7 +41,7 @@ class _StubChatModel(ChatModel):
         supports_vision=False,
     )
 
-    def __init__(self, response: OnboardingBriefingDto) -> None:
+    def __init__(self, response: OnboardingBriefingLlmDto) -> None:
         self._response = response
         self.calls: list[dict[str, object]] = []
 
@@ -94,7 +97,7 @@ def _session() -> Session:
     return Session(engine)
 
 
-def _request(member_id: str, audience: str = "SELF") -> AiExecuteRequest[OnboardingBriefingRequest]:
+def _request(member_id: str) -> AiExecuteRequest[OnboardingBriefingRequest]:
     return AiExecuteRequest[OnboardingBriefingRequest](
         request_id="req-briefing-1",
         feature="onboarding-briefing",
@@ -103,7 +106,6 @@ def _request(member_id: str, audience: str = "SELF") -> AiExecuteRequest[Onboard
         payload=OnboardingBriefingRequest(
             project_id="project-1",
             member_id=member_id,
-            audience=audience,
         ),
     )
 
@@ -125,8 +127,16 @@ def _empty_context(member_id: str) -> AiOnboardingContextDto:
     )
 
 
-def _briefing(maturity: str = "EMPTY", team_pointers: list[TeammatePointerDto] | None = None) -> OnboardingBriefingDto:
-    return OnboardingBriefingDto(
+def _briefing(
+    maturity: str = "EMPTY",
+    team_pointers: list[TeammatePointerDto] | None = None,
+    quick_wins: list[QuickWinDto] | None = None,
+) -> OnboardingBriefingLlmDto:
+    # `maturity` is preserved on the public DTO assembled by the workflow; the LLM contract no
+    # longer carries project_maturity, so we ignore the argument here aside from upstream callers
+    # that only use it to thread context through stubs.
+    del maturity
+    return OnboardingBriefingLlmDto(
         headline="Welcome",
         project_summary="A short summary.",
         active_sprint=None,
@@ -137,16 +147,14 @@ def _briefing(maturity: str = "EMPTY", team_pointers: list[TeammatePointerDto] |
         suggested_next_steps=[
             BriefingBulletDto(text="Add the first epic", source="INFERRED"),
         ],
+        quick_wins=quick_wins or [],
         source_warnings=["Project has no real activity yet."],
-        project_maturity=maturity,
-        audience="SELF",
-        generated_at="",
     )
 
 
 def test_pydantic_rejects_inferred_in_recent_updates() -> None:
     with pytest.raises(ValidationError) as excinfo:
-        OnboardingBriefingDto(
+        OnboardingBriefingLlmDto(
             headline="Welcome",
             project_summary="Summary",
             recent_updates=[BriefingBulletDto(text="Made up", source="INFERRED")],
@@ -168,7 +176,6 @@ def test_prompt_context_normalizes_camel_case_contract_keys_for_template() -> No
         _request(member_id),
         {
             "context": context.as_dict(),
-            "audience": "SELF",
             "project_maturity": context.project_maturity,
         },
     )
@@ -264,13 +271,47 @@ def test_result_transform_overrides_llm_team_pointer_identity_drift() -> None:
     session.close()
 
 
-def test_briefing_audience_is_overwritten_from_request() -> None:
+def test_quick_wins_invented_by_llm_are_dropped_and_identity_locked() -> None:
     session = _session()
-    member_id = "member-2"
-    context = _empty_context(member_id).model_copy(update={"project_maturity": "EARLY"})
-    # The LLM sets audience=SELF on its own; the workflow should pin it back to ON_BEHALF_OF.
-    fast = _StubChatModel(_briefing(maturity="EARLY"))
-    reasoning = _StubChatModel(_briefing(maturity="EARLY"))
+    member_id = "member-quick-win"
+    truthful_quick_win = AiBriefingQuickWinDto(
+        issue_id="issue-quick-1",
+        title="Wire up retry banner",
+        type="TASK",
+        priority="MEDIUM",
+        status="TODO",
+        story_points=2,
+        effort_label="Small",
+        epic_id=None,
+        epic_title="Onboarding polish",
+    )
+    context = _empty_context(member_id).model_copy(update={
+        "project_maturity": "ACTIVE",
+        "quick_wins": [truthful_quick_win],
+    })
+
+    drifted_quick_win = QuickWinDto(
+        issue_id="issue-quick-1",
+        title="Hallucinated title",
+        type="BUG",
+        priority="HIGHEST",
+        story_points=99,
+        effort_label="Mega",
+        epic_title="Made up epic",
+        why_pick_it="Because the LLM said so.",
+    )
+    fabricated_quick_win = QuickWinDto(
+        issue_id="issue-not-in-candidates",
+        title="Invented",
+        type="TASK",
+        priority="LOW",
+        story_points=1,
+        effort_label="Tiny",
+        epic_title=None,
+        why_pick_it="Made up.",
+    )
+    fast = _StubChatModel(_briefing(maturity="ACTIVE", quick_wins=[drifted_quick_win, fabricated_quick_win]))
+    reasoning = _StubChatModel(_briefing(maturity="ACTIVE", quick_wins=[drifted_quick_win, fabricated_quick_win]))
     service = WorkflowService(
         internal_client=_StubInternalClient(context),
         provider_registry=_StubProviderRegistry(fast, reasoning),
@@ -278,11 +319,23 @@ def test_briefing_audience_is_overwritten_from_request() -> None:
         retrieval_service=SimpleNamespace(),
     )
 
-    response = service.execute_onboarding_briefing(session, _request(member_id, audience="ON_BEHALF_OF"))
+    response = service.execute_onboarding_briefing(session, _request(member_id))
     session.commit()
 
-    assert response.result.audience == "ON_BEHALF_OF"
-    assert response.result.project_maturity == "EARLY"
+    quick_wins = response.result.quick_wins
+    # Fabricated quick win (issue_id not in context) was dropped.
+    assert len(quick_wins) == 1
+    pinned = quick_wins[0]
+    # Identity columns are forced back to the candidate-list truth.
+    assert pinned.issue_id == "issue-quick-1"
+    assert pinned.title == "Wire up retry banner"
+    assert pinned.type == "TASK"
+    assert pinned.priority == "MEDIUM"
+    assert pinned.story_points == 2
+    assert pinned.effort_label == "Small"
+    assert pinned.epic_title == "Onboarding polish"
+    # The narrative reason is allowed to be the LLM's polished phrasing.
+    assert pinned.why_pick_it == "Because the LLM said so."
 
     session.close()
 
@@ -341,7 +394,7 @@ def test_source_refs_are_sanitized_against_context() -> None:
     session.close()
 
 
-def test_generation_failure_returns_deterministic_fallback() -> None:
+def test_generation_failure_propagates_error() -> None:
     session = _session()
     member_id = "member-4"
     context = _empty_context(member_id)
@@ -354,12 +407,7 @@ def test_generation_failure_returns_deterministic_fallback() -> None:
         retrieval_service=SimpleNamespace(),
     )
 
-    response = service.execute_onboarding_briefing(session, _request(member_id))
-    session.commit()
-
-    assert response.status == "READY"
-    assert response.result.headline == "Welcome to Empty Project"
-    assert "AI generation failed" in response.warnings[0]
-    assert response.result.source_warnings
+    with pytest.raises(RuntimeError, match="template unavailable"):
+        service.execute_onboarding_briefing(session, _request(member_id))
 
     session.close()
