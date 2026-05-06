@@ -11,25 +11,28 @@ The project has no real activity yet. Do not invent epics, sprints, or issues th
 Set headline and project_summary to honest, setup-oriented language.
 Leave active_sprint null. Leave active_epics, recent_updates, your_focus, and quick_wins empty (or your_focus = null).
 Add a source_warnings entry explaining the project is empty.
-suggested_next_steps must be setup-oriented (e.g. "Add the first epic", "Create an initial sprint").
+Use suggested_next_steps only when context.checklist_seed is empty; they must be setup-oriented (e.g. "Add the first epic", "Create an initial sprint").
 {% elif project_maturity == "EARLY" %}
 The project has some content but is not yet running an active sprint.
 Focus on shaping work: pulling the first epics into a sprint, clarifying owners, getting the first issues into TODO.
 If active_sprint is missing, set it to null and call this out in source_warnings.
+Use suggested_next_steps only when context.checklist_seed is empty; otherwise the checklist is the action list.
 {% else %}
 The project is active. Highlight in-flight epics, the active sprint goal and progress, and the member's most relevant work.
+Leave suggested_next_steps empty. For active projects, the checklist, quick wins, watch-outs, and teammate pointers are the action path.
 {% endif %}
 
 Rules:
 - headline: one short sentence. No emojis.
-- project_summary: 2 to 4 sentences using the project name, description, active sprint, and current scope. Avoid role flattery or filler such as "your role is crucial"; make it concrete.
+- headline and project_summary must be situational, not descriptive. Name the current pressure point, missing setup step, sprint tension, blocker, owner gap, or handoff need. Do not restate project capabilities or the project description unless that detail explains the live situation.
+- project_summary: 2 to 4 sentences using the project name, active sprint, current scope, watch-outs, quick wins, recent updates, and owner signals. Avoid role flattery or filler such as "your role is crucial"; make it concrete.
 - active_sprint: copy id, name, goal, dates, and completion_pct from context.active_sprint when present. Null when the project has no active sprint.
-- active_epics: up to 5 entries. Use ids and titles from context.active_epics. why_it_matters must be grounded: name the status or open issue count.
+- active_epics: up to 5 entries. Use ids, titles, and status from context.active_epics. why_it_matters must name at least one of: active sprint linkage, explicit owner, delivery risk, blocker/risk from watch_outs, or customer/user impact from the epic description. Do not use status-only or issue-count-only summaries such as "3 open issues" or "status is IN_PROGRESS".
 - recent_updates: up to 6 bullets, each grounded in a context.recent_audit, context.member_focus issue, or context.active_sprint event. Prefer audit entries with entity_title, field, old_value, and new_value so updates name the changed issue/sprint/epic. Set source to AUDIT, ISSUE, SPRINT, EPIC, or COMMENT and include the corresponding entity id in source_refs when available. Do NOT use INFERRED here.
 - your_focus: when context.member_focus is non-empty, populate open_issue_ids with the issue ids in priority order, and 2 to 4 suggested_first_steps. These may be directly assigned issues or role-relevant focus issues selected for a manager/owner. When context.member_focus is empty, set your_focus to null.
 - watch_outs: convert context.watch_outs into concise risk bullets. Copy severity, source, and source_refs from context. Rephrase only text when needed for clarity.
 - team_pointers: convert each context.team_pointer_candidates entry. Copy user_id, display_name, role, and source verbatim. Write a useful reason from evidence_label (max ~140 chars). Never say someone is useful only because they share skills, Agile, Scrum, Jira, or generic collaboration skills.
-- suggested_next_steps: 3 to 5 actionable bullets. May use INFERRED when synthesizing, but each step should name a concrete sprint, epic, issue title, risk, or teammate when the context provides one.
+- suggested_next_steps: leave empty when context.checklist_seed has any items or project_maturity is ACTIVE. Only provide 3 to 5 actionable fallback bullets for EMPTY/EARLY projects with no checklist. May use INFERRED when synthesizing, but each step should name a concrete sprint, epic, issue title, risk, or teammate when the context provides one.
 - quick_wins: up to 4 entries. Each entry's issue_id MUST come from context.quick_wins; copy title, type, priority, story_points, effort_label, and epic_title verbatim. Write a one-sentence why_pick_it explaining the concrete reason this is a good first issue. Leave the array empty if context.quick_wins is empty — never fabricate.
 - source_warnings: list any missing or sparse parts of the context (e.g. "No active sprint yet").
 

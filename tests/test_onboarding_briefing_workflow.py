@@ -12,6 +12,7 @@ from app.llm.base import ChatGenerationOptions, ChatModel, PromptMessage, Provid
 from app.llm.registry import ResolvedChatModel
 from app.schemas.contracts import (
     AiActorDto,
+    AiBriefingEpicDto,
     AiBriefingFocusIssueDto,
     AiBriefingProjectDto,
     AiBriefingQuickWinDto,
@@ -20,6 +21,7 @@ from app.schemas.contracts import (
     AiExecuteRequest,
     AiOnboardingContextDto,
     BriefingBulletDto,
+    ChecklistItemDto,
     EpicBriefDto,
     OnboardingBriefingDto,
     OnboardingBriefingLlmDto,
@@ -214,6 +216,84 @@ def test_empty_context_returns_setup_oriented_briefing_without_fabrication() -> 
     session.close()
 
 
+def test_suggested_next_steps_are_suppressed_when_checklist_exists() -> None:
+    session = _session()
+    member_id = "member-checklist"
+    context = _empty_context(member_id).model_copy(update={
+        "project_maturity": "EARLY",
+        "checklist_seed": [
+            ChecklistItemDto(
+                id="first-epic",
+                label="Review the first epic",
+                deep_link="/projects/project-1/epics",
+                kind="EPIC",
+            )
+        ],
+    })
+    fast = _StubChatModel(_briefing(maturity="EARLY"))
+    reasoning = _StubChatModel(_briefing(maturity="EARLY"))
+    service = WorkflowService(
+        internal_client=_StubInternalClient(context),
+        provider_registry=_StubProviderRegistry(fast, reasoning),
+        prompt_registry=_StubPromptRegistry(),
+        retrieval_service=SimpleNamespace(),
+    )
+
+    response = service.execute_onboarding_briefing(session, _request(member_id))
+    session.commit()
+
+    assert response.result.checklist
+    assert response.result.suggested_next_steps == []
+
+    session.close()
+
+
+def test_active_epic_reasons_replace_issue_count_summaries() -> None:
+    session = _session()
+    member_id = "member-epic"
+    context = _empty_context(member_id).model_copy(update={
+        "project_maturity": "ACTIVE",
+        "active_epics": [
+            AiBriefingEpicDto(
+                id="epic-1",
+                title="Checkout recovery",
+                status="IN_PROGRESS",
+                open_issue_count=3,
+                assignee_display_name="Amina Lead",
+            )
+        ],
+    })
+    generated = _briefing(maturity="ACTIVE").model_copy(update={
+        "active_epics": [
+            EpicBriefDto(
+                id="epic-1",
+                title="Wrong title",
+                status="DONE",
+                why_it_matters="3 open issues in this epic",
+            )
+        ],
+    })
+    fast = _StubChatModel(generated)
+    reasoning = _StubChatModel(generated)
+    service = WorkflowService(
+        internal_client=_StubInternalClient(context),
+        provider_registry=_StubProviderRegistry(fast, reasoning),
+        prompt_registry=_StubPromptRegistry(),
+        retrieval_service=SimpleNamespace(),
+    )
+
+    response = service.execute_onboarding_briefing(session, _request(member_id))
+    session.commit()
+
+    epic = response.result.active_epics[0]
+    assert epic.title == "Checkout recovery"
+    assert epic.status == "IN_PROGRESS"
+    assert "open issue" not in epic.why_it_matters.lower()
+    assert "Amina Lead" in epic.why_it_matters
+
+    session.close()
+
+
 def test_result_transform_overrides_llm_team_pointer_identity_drift() -> None:
     session = _session()
     member_id = "member-1"
@@ -352,7 +432,7 @@ def test_source_refs_are_sanitized_against_context() -> None:
         type="TASK",
     )
     context = _empty_context(member_id).model_copy(update={
-        "project_maturity": "ACTIVE",
+        "project_maturity": "EARLY",
         "member_focus": [issue],
         "watch_outs": [
             AiBriefingWatchOutDto(

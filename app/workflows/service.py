@@ -1348,11 +1348,17 @@ class WorkflowService:
             for candidate in context.team_pointer_candidates
         }
         quick_win_lookup = {win.issue_id: win for win in context.quick_wins}
+        epic_lookup = {epic.id: epic for epic in context.active_epics}
         source_warning_added = False
 
         active_sprint_ids = {context.active_sprint.id} if context.active_sprint else set()
         epic_ids = {epic.id for epic in context.active_epics}
         issue_ids = {issue.issue_id for issue in context.member_focus}
+        focus_epics_in_active_sprint = {
+            issue.epic_id
+            for issue in context.member_focus
+            if issue.epic_id and context.active_sprint and issue.sprint_id == context.active_sprint.id
+        }
         audit_refs = {
             ref
             for audit in context.recent_audit
@@ -1383,6 +1389,49 @@ class WorkflowService:
         def _sanitize_watch_out(watch_out: WatchOutDto) -> WatchOutDto:
             refs = _valid_source_refs(watch_out.source, watch_out.source_refs)
             return watch_out.model_copy(update={"source_refs": refs})
+
+        def _thin_epic_reason(reason: str) -> bool:
+            normalized = reason.strip().lower()
+            if not normalized:
+                return True
+            thin_fragments = (
+                "open issue",
+                "open issues",
+                "issue count",
+                "status is",
+                "currently active",
+                "in progress",
+            )
+            return any(fragment in normalized for fragment in thin_fragments)
+
+        def _fallback_epic_reason(epic_id: str) -> str:
+            truth = epic_lookup[epic_id]
+            if context.active_sprint and epic_id in focus_epics_in_active_sprint:
+                return f"Linked to {context.active_sprint.name}; review its sprint work before taking on related issues."
+            if truth.assignee_display_name:
+                return f"{truth.assignee_display_name} owns this epic, making them the first context path for related work."
+            if truth.description:
+                return "The epic description carries the user impact; read it before changing related work."
+            return "Ownership or risk is unclear, so confirm the handoff path before joining this work."
+
+        def _sanitize_epics(epics: list[EpicBriefDto]) -> list[EpicBriefDto]:
+            corrected: list[EpicBriefDto] = []
+            seen: set[str] = set()
+            for epic in epics:
+                truth = epic_lookup.get(epic.id)
+                if truth is None or epic.id in seen:
+                    continue
+                seen.add(epic.id)
+                reason = epic.why_it_matters.strip()
+                if _thin_epic_reason(reason):
+                    reason = _fallback_epic_reason(epic.id)
+                corrected.append(epic.model_copy(update={
+                    "id": truth.id,
+                    "title": truth.title,
+                    "status": truth.status,
+                    "why_it_matters": reason,
+                }))
+            return corrected[:5]
 
         # Deterministic pass-throughs — server-of-truth values overwrite whatever the LLM emits.
         sprint_cadence = (
@@ -1462,6 +1511,10 @@ class WorkflowService:
                 if bullet.source != "INFERRED" and bullet.source_refs
             ]
             suggested_next_steps = [_sanitize_bullet(item) for item in model.suggested_next_steps]
+            if checklist or context.project_maturity == "ACTIVE":
+                suggested_next_steps = []
+            elif context.project_maturity not in {"EMPTY", "EARLY"}:
+                suggested_next_steps = []
             your_focus = model.your_focus
             if your_focus is not None:
                 your_focus = your_focus.model_copy(update={
@@ -1477,6 +1530,7 @@ class WorkflowService:
             return model.model_copy(update={
                 "team_pointers": corrected_pointers,
                 "quick_wins": corrected_quick_wins,
+                "active_epics": _sanitize_epics(model.active_epics),
                 "recent_updates": recent_updates,
                 "your_focus": your_focus,
                 "watch_outs": [_sanitize_watch_out(item) for item in model.watch_outs],
