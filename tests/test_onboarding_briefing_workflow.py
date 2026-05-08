@@ -17,19 +17,15 @@ from app.schemas.contracts import (
     AiBriefingProjectDto,
     AiBriefingQuickWinDto,
     AiBriefingTeammateCandidateDto,
-    AiBriefingWatchOutDto,
     AiExecuteRequest,
     AiOnboardingContextDto,
     BriefingBulletDto,
-    ChecklistItemDto,
     EpicBriefDto,
     OnboardingBriefingDto,
     OnboardingBriefingLlmDto,
     OnboardingBriefingRequest,
     QuickWinDto,
     TeammatePointerDto,
-    WatchOutDto,
-    YourFocusDto,
 )
 from app.workflows.service import WorkflowService
 
@@ -123,7 +119,6 @@ def _empty_context(member_id: str) -> AiOnboardingContextDto:
         active_epics=[],
         member_focus=[],
         recent_audit=[],
-        top_commenters=[],
         team_pointer_candidates=[],
         project_maturity="EMPTY",
     )
@@ -134,34 +129,18 @@ def _briefing(
     team_pointers: list[TeammatePointerDto] | None = None,
     quick_wins: list[QuickWinDto] | None = None,
 ) -> OnboardingBriefingLlmDto:
-    # `maturity` is preserved on the public DTO assembled by the workflow; the LLM contract no
-    # longer carries project_maturity, so we ignore the argument here aside from upstream callers
-    # that only use it to thread context through stubs.
     del maturity
     return OnboardingBriefingLlmDto(
         headline="Welcome",
         project_summary="A short summary.",
         active_sprint=None,
         active_epics=[],
-        recent_updates=[],
-        your_focus=None,
         team_pointers=team_pointers or [],
         suggested_next_steps=[
             BriefingBulletDto(text="Add the first epic", source="INFERRED"),
         ],
         quick_wins=quick_wins or [],
-        source_warnings=["Project has no real activity yet."],
     )
-
-
-def test_pydantic_rejects_inferred_in_recent_updates() -> None:
-    with pytest.raises(ValidationError) as excinfo:
-        OnboardingBriefingLlmDto(
-            headline="Welcome",
-            project_summary="Summary",
-            recent_updates=[BriefingBulletDto(text="Made up", source="INFERRED")],
-        )
-    assert "INFERRED" in str(excinfo.value)
 
 
 def test_prompt_context_normalizes_camel_case_contract_keys_for_template() -> None:
@@ -207,31 +186,20 @@ def test_empty_context_returns_setup_oriented_briefing_without_fabrication() -> 
     assert result.project_maturity == "EMPTY"
     assert result.active_sprint is None
     assert result.active_epics == []
-    assert result.recent_updates == []
-    assert result.your_focus is None
-    assert result.source_warnings, "EMPTY briefings must surface a warning."
+    assert result.past_highlights == [], "No DONE epics → no past highlights"
+    assert result.upcoming_goals == [], "No TODO epics → no upcoming goals"
     assert all(step.source == "INFERRED" for step in result.suggested_next_steps)
     assert result.generated_at, "Server should stamp generated_at."
 
     session.close()
 
 
-def test_suggested_next_steps_are_suppressed_when_checklist_exists() -> None:
+def test_suggested_next_steps_are_suppressed_for_active_projects() -> None:
     session = _session()
-    member_id = "member-checklist"
-    context = _empty_context(member_id).model_copy(update={
-        "project_maturity": "EARLY",
-        "checklist_seed": [
-            ChecklistItemDto(
-                id="first-epic",
-                label="Review the first epic",
-                deep_link="/projects/project-1/epics",
-                kind="EPIC",
-            )
-        ],
-    })
-    fast = _StubChatModel(_briefing(maturity="EARLY"))
-    reasoning = _StubChatModel(_briefing(maturity="EARLY"))
+    member_id = "member-active"
+    context = _empty_context(member_id).model_copy(update={"project_maturity": "ACTIVE"})
+    fast = _StubChatModel(_briefing(maturity="ACTIVE"))
+    reasoning = _StubChatModel(_briefing(maturity="ACTIVE"))
     service = WorkflowService(
         internal_client=_StubInternalClient(context),
         provider_registry=_StubProviderRegistry(fast, reasoning),
@@ -242,7 +210,6 @@ def test_suggested_next_steps_are_suppressed_when_checklist_exists() -> None:
     response = service.execute_onboarding_briefing(session, _request(member_id))
     session.commit()
 
-    assert response.result.checklist
     assert response.result.suggested_next_steps == []
 
     session.close()
@@ -434,24 +401,10 @@ def test_source_refs_are_sanitized_against_context() -> None:
     context = _empty_context(member_id).model_copy(update={
         "project_maturity": "EARLY",
         "member_focus": [issue],
-        "watch_outs": [
-            AiBriefingWatchOutDto(
-                text="One high priority issue needs attention.",
-                severity="INFO",
-                source="ISSUE",
-                source_refs=["issue-1"],
-            ),
-        ],
     })
-    generated = _briefing(maturity="ACTIVE").model_copy(update={
-        "recent_updates": [
-            BriefingBulletDto(text="Fake issue update", source="ISSUE", source_refs=["made-up"]),
-        ],
+    generated = _briefing(maturity="EARLY").model_copy(update={
         "suggested_next_steps": [
             BriefingBulletDto(text="Open the grounded task", source="ISSUE", source_refs=["made-up", "issue-1"]),
-        ],
-        "watch_outs": [
-            WatchOutDto(text="Check the grounded task", severity="INFO", source="ISSUE", source_refs=["made-up", "issue-1"]),
         ],
     })
     fast = _StubChatModel(generated)
@@ -466,10 +419,7 @@ def test_source_refs_are_sanitized_against_context() -> None:
     response = service.execute_onboarding_briefing(session, _request(member_id))
     session.commit()
 
-    assert response.result.recent_updates == []
     assert response.result.suggested_next_steps[0].source_refs == ["issue-1"]
-    assert response.result.watch_outs[0].source_refs == ["issue-1"]
-    assert any("source links were removed" in warning for warning in response.result.source_warnings)
 
     session.close()
 

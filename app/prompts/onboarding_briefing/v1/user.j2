@@ -9,7 +9,7 @@ Use the second person ("you", "your").
 {% if project_maturity == "EMPTY" %}
 The project has no real activity yet. Do not invent epics, sprints, or issues that are not present.
 Set headline and project_summary to honest, setup-oriented language.
-Leave active_sprint null. Leave active_epics, recent_updates, your_focus, and quick_wins empty (or your_focus = null).
+Leave active_sprint null. Leave active_epics, your_focus, and quick_wins empty (or your_focus = null).
 Add a source_warnings entry explaining the project is empty.
 Use suggested_next_steps only when context.checklist_seed is empty; they must be setup-oriented (e.g. "Add the first epic", "Create an initial sprint").
 {% elif project_maturity == "EARLY" %}
@@ -25,10 +25,9 @@ Leave suggested_next_steps empty. For active projects, the checklist, quick wins
 Rules:
 - headline: one short sentence. No emojis.
 - headline and project_summary must be situational, not descriptive. Name the current pressure point, missing setup step, sprint tension, blocker, owner gap, or handoff need. Do not restate project capabilities or the project description unless that detail explains the live situation.
-- project_summary: 2 to 4 sentences using the project name, active sprint, current scope, watch-outs, quick wins, recent updates, and owner signals. Avoid role flattery or filler such as "your role is crucial"; make it concrete.
+- project_summary: 2 to 4 sentences using the project name, active sprint, current scope, watch-outs, quick wins, and owner signals. Avoid role flattery or filler such as "your role is crucial"; make it concrete.
 - active_sprint: copy id, name, goal, dates, and completion_pct from context.active_sprint when present. Null when the project has no active sprint.
-- active_epics: up to 5 entries. Use ids, titles, and status from context.active_epics. why_it_matters must name at least one of: active sprint linkage, explicit owner, delivery risk, blocker/risk from watch_outs, or customer/user impact from the epic description. Do not use status-only or issue-count-only summaries such as "3 open issues" or "status is IN_PROGRESS".
-- recent_updates: up to 6 bullets, each grounded in a context.recent_audit, context.member_focus issue, or context.active_sprint event. Prefer audit entries with entity_title, field, old_value, and new_value so updates name the changed issue/sprint/epic. Set source to AUDIT, ISSUE, SPRINT, EPIC, or COMMENT and include the corresponding entity id in source_refs when available. Do NOT use INFERRED here.
+- active_epics: up to 5 entries from context.active_epics where status is IN_PROGRESS. Use ids, titles, and status from context. why_it_matters must name at least one of: active sprint linkage, explicit owner, delivery risk, blocker/risk from watch_outs, or customer/user impact from the epic description. Do not use status-only or issue-count-only summaries such as "3 open issues" or "status is IN_PROGRESS".
 - your_focus: when context.member_focus is non-empty, populate open_issue_ids with the issue ids in priority order, and 2 to 4 suggested_first_steps. These may be directly assigned issues or role-relevant focus issues selected for a manager/owner. When context.member_focus is empty, set your_focus to null.
 - watch_outs: convert context.watch_outs into concise risk bullets. Copy severity, source, and source_refs from context. Rephrase only text when needed for clarity.
 - team_pointers: convert each context.team_pointer_candidates entry. Copy user_id, display_name, role, and source verbatim. Write a useful reason from evidence_label (max ~140 chars). Never say someone is useful only because they share skills, Agile, Scrum, Jira, or generic collaboration skills.

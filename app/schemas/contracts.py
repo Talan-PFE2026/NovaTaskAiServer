@@ -591,12 +591,8 @@ class SprintReportNarrativeDto(NovaTaskBaseModel):
 
 
 BriefingBulletSource = Literal["SPRINT", "EPIC", "ISSUE", "AUDIT", "COMMENT", "INFERRED"]
-TeammatePointerSource = Literal["ROLE", "EPIC_OWNER", "ASSIGNEE", "RECENT_COMMENTER", "SKILL_MATCH"]
+TeammatePointerSource = Literal["ROLE", "EPIC_OWNER", "ASSIGNEE", "SKILL_MATCH"]
 ProjectMaturity = Literal["EMPTY", "EARLY", "ACTIVE"]
-WatchOutSeverity = Literal["INFO", "WARNING", "CRITICAL"]
-GlossaryEntryKind = Literal["LABEL", "EPIC"]
-KeyResourceKind = Literal["BOARD", "BACKLOG", "SPRINTS", "PLANNER", "COPILOT", "MEMBERS", "INTAKE"]
-ChecklistItemKind = Literal["SPRINT", "EPIC", "QUICK_WIN", "TEAMMATE", "COPILOT", "BACKLOG"]
 
 
 class OnboardingBriefingRequest(NovaTaskBaseModel):
@@ -616,18 +612,6 @@ class TeammatePointerDto(NovaTaskBaseModel):
     role: str
     source: TeammatePointerSource
     reason: str
-
-
-class WatchOutDto(NovaTaskBaseModel):
-    text: str
-    severity: WatchOutSeverity = "INFO"
-    source: BriefingBulletSource
-    source_refs: list[str] = Field(default_factory=list)
-
-
-class YourFocusDto(NovaTaskBaseModel):
-    open_issue_ids: list[str] = Field(default_factory=list)
-    suggested_first_steps: list[BriefingBulletDto] = Field(default_factory=list)
 
 
 class SprintBriefDto(NovaTaskBaseModel):
@@ -664,65 +648,24 @@ class SprintCadenceDto(NovaTaskBaseModel):
     average_velocity: float | None = None
 
 
-class SkillAlignmentDto(NovaTaskBaseModel):
-    matching_skills: list[str] = Field(default_factory=list)
-    suggested_skills: list[str] = Field(default_factory=list)
-
-
-class GlossaryEntryDto(NovaTaskBaseModel):
-    term: str
-    kind: GlossaryEntryKind
-    definition: str
-
-
-class KeyResourceDto(NovaTaskBaseModel):
-    label: str
-    deep_link: str
-    description: str
-    kind: KeyResourceKind
-
-
-class ChecklistItemDto(NovaTaskBaseModel):
-    id: str
-    label: str
-    deep_link: str
-    kind: ChecklistItemKind
-
-
 class OnboardingBriefingLlmDto(NovaTaskBaseModel):
-    """Slim contract for the LLM call. The five deterministic fields
-    (sprint_cadence, skill_alignment, glossary, key_resources, checklist) are
-    server-filled and intentionally absent here so the model has fewer fields
-    to keep consistent in a single JSON response."""
+    """Slim contract for the LLM call. Deterministic fields
+    (past_highlights, upcoming_goals, sprint_cadence) are server-filled and
+    intentionally absent here so the model has fewer fields to keep consistent."""
 
     headline: str
     project_summary: str
     active_sprint: SprintBriefDto | None = None
     active_epics: list[EpicBriefDto] = Field(default_factory=list)
-    recent_updates: list[BriefingBulletDto] = Field(default_factory=list)
-    your_focus: YourFocusDto | None = None
-    watch_outs: list[WatchOutDto] = Field(default_factory=list)
     team_pointers: list[TeammatePointerDto] = Field(default_factory=list)
     suggested_next_steps: list[BriefingBulletDto] = Field(default_factory=list)
     quick_wins: list[QuickWinDto] = Field(default_factory=list)
-    source_warnings: list[str] = Field(default_factory=list)
-
-    @field_validator("recent_updates")
-    @classmethod
-    def reject_inferred_recent_updates(cls, value: list[BriefingBulletDto]) -> list[BriefingBulletDto]:
-        for bullet in value:
-            if bullet.source == "INFERRED":
-                raise ValueError("recent_updates bullets must not use the INFERRED source.")
-        return value
 
     @field_validator(
         "active_epics",
-        "recent_updates",
-        "watch_outs",
         "team_pointers",
         "suggested_next_steps",
         "quick_wins",
-        "source_warnings",
         mode="before",
     )
     @classmethod
@@ -736,18 +679,12 @@ class OnboardingBriefingDto(NovaTaskBaseModel):
     project_summary: str
     active_sprint: SprintBriefDto | None = None
     active_epics: list[EpicBriefDto] = Field(default_factory=list)
-    recent_updates: list[BriefingBulletDto] = Field(default_factory=list)
-    your_focus: YourFocusDto | None = None
-    watch_outs: list[WatchOutDto] = Field(default_factory=list)
+    past_highlights: list[BriefingBulletDto] = Field(default_factory=list)
     team_pointers: list[TeammatePointerDto] = Field(default_factory=list)
     suggested_next_steps: list[BriefingBulletDto] = Field(default_factory=list)
     quick_wins: list[QuickWinDto] = Field(default_factory=list)
+    upcoming_goals: list[BriefingBulletDto] = Field(default_factory=list)
     sprint_cadence: SprintCadenceDto | None = None
-    skill_alignment: SkillAlignmentDto | None = None
-    glossary: list[GlossaryEntryDto] = Field(default_factory=list)
-    key_resources: list[KeyResourceDto] = Field(default_factory=list)
-    checklist: list[ChecklistItemDto] = Field(default_factory=list)
-    source_warnings: list[str] = Field(default_factory=list)
     project_maturity: ProjectMaturity = "EMPTY"
     generated_at: str = ""
 
@@ -809,25 +746,12 @@ class AiBriefingAuditEntryDto(NovaTaskBaseModel):
     timestamp: datetime | None = None
 
 
-class AiBriefingTopCommenterDto(NovaTaskBaseModel):
-    user_id: str
-    display_name: str | None = None
-    comment_count: int = 0
-
-
 class AiBriefingTeammateCandidateDto(NovaTaskBaseModel):
     user_id: str
     display_name: str | None = None
     role: str
     source: TeammatePointerSource
     evidence_label: str
-
-
-class AiBriefingWatchOutDto(NovaTaskBaseModel):
-    text: str
-    severity: WatchOutSeverity = "INFO"
-    source: BriefingBulletSource
-    source_refs: list[str] = Field(default_factory=list)
 
 
 class AiBriefingQuickWinDto(NovaTaskBaseModel):
@@ -849,31 +773,6 @@ class AiBriefingSprintCadenceDto(NovaTaskBaseModel):
     average_velocity: float | None = None
 
 
-class AiBriefingSkillAlignmentDto(NovaTaskBaseModel):
-    matching_skills: list[str] = Field(default_factory=list)
-    suggested_skills: list[str] = Field(default_factory=list)
-
-
-class AiBriefingGlossaryEntryDto(NovaTaskBaseModel):
-    term: str
-    kind: GlossaryEntryKind
-    definition: str
-
-
-class AiBriefingKeyResourceDto(NovaTaskBaseModel):
-    label: str
-    deep_link: str
-    description: str
-    kind: KeyResourceKind
-
-
-class AiBriefingChecklistItemDto(NovaTaskBaseModel):
-    id: str
-    label: str
-    deep_link: str
-    kind: ChecklistItemKind
-
-
 class AiOnboardingContextDto(NovaTaskBaseModel):
     project: AiBriefingProjectDto
     member_id: str
@@ -884,15 +783,9 @@ class AiOnboardingContextDto(NovaTaskBaseModel):
     active_epics: list[AiBriefingEpicDto] = Field(default_factory=list)
     member_focus: list[AiBriefingFocusIssueDto] = Field(default_factory=list)
     recent_audit: list[AiBriefingAuditEntryDto] = Field(default_factory=list)
-    top_commenters: list[AiBriefingTopCommenterDto] = Field(default_factory=list)
     team_pointer_candidates: list[AiBriefingTeammateCandidateDto] = Field(default_factory=list)
-    watch_outs: list[AiBriefingWatchOutDto] = Field(default_factory=list)
     quick_wins: list[AiBriefingQuickWinDto] = Field(default_factory=list)
     sprint_cadence: AiBriefingSprintCadenceDto | None = None
-    skill_alignment: AiBriefingSkillAlignmentDto | None = None
-    glossary: list[AiBriefingGlossaryEntryDto] = Field(default_factory=list)
-    key_resources: list[AiBriefingKeyResourceDto] = Field(default_factory=list)
-    checklist_seed: list[AiBriefingChecklistItemDto] = Field(default_factory=list)
     project_maturity: ProjectMaturity = "EMPTY"
 
 

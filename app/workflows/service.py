@@ -39,7 +39,6 @@ from app.schemas.contracts import (
     ChatIntentDto,
     ChatRespondDto,
     ChatRespondRequest,
-    ChecklistItemDto,
     CommentSummaryDto,
     DeveloperOverloadExplainRequest,
     DeveloperOverloadExplanationDto,
@@ -52,7 +51,6 @@ from app.schemas.contracts import (
     EstimatePointsResultDto,
     FeatureName,
     EpicBriefDto,
-    GlossaryEntryDto,
     IntakeFormDraftDto,
     IntakeFormDraftFieldDto,
     IntakeFormDraftRequest,
@@ -62,7 +60,6 @@ from app.schemas.contracts import (
     IssueEstimate,
     IssueSummaryDto,
     IssueSummaryRequest,
-    KeyResourceDto,
     OnboardingBriefingDto,
     OnboardingBriefingLlmDto,
     OnboardingBriefingRequest,
@@ -70,11 +67,9 @@ from app.schemas.contracts import (
     PlanReviseRequest,
     PlannerAttachmentDto,
     QuickWinDto,
-    SkillAlignmentDto,
     SprintBriefDto,
     SprintCadenceDto,
     TeammatePointerDto,
-    WatchOutDto,
     ProjectCopilotChatRequest,
     ProjectCopilotAttachmentDto,
     ProjectCopilotConversationTurnDto,
@@ -95,7 +90,6 @@ from app.schemas.contracts import (
     ScopeCandidate,
     SuggestSprintScopeRequest,
     SuggestSprintScopeResultDto,
-    YourFocusDto,
 )
 
 SchemaT = TypeVar("SchemaT", bound=BaseModel)
@@ -123,7 +117,7 @@ INTAKE_FORM_PROVIDER_TIMEOUT_SECONDS = 55.0
 INTAKE_TRIAGE_PROVIDER_TIMEOUT_SECONDS = 45.0
 ASSIGNMENT_PROVIDER_TIMEOUT_SECONDS = 28.0
 SPRINT_REPORT_PROVIDER_TIMEOUT_SECONDS = 50.0
-ONBOARDING_BRIEFING_PROVIDER_TIMEOUT_SECONDS = 55.0
+ONBOARDING_BRIEFING_PROVIDER_TIMEOUT_SECONDS = 65.0
 MAX_ASSIGNMENT_DESCRIPTION_CHARS = 700
 MAX_ASSIGNMENT_LABELS = 8
 MAX_ASSIGNMENT_CANDIDATES = 8
@@ -1349,7 +1343,6 @@ class WorkflowService:
         }
         quick_win_lookup = {win.issue_id: win for win in context.quick_wins}
         epic_lookup = {epic.id: epic for epic in context.active_epics}
-        source_warning_added = False
 
         active_sprint_ids = {context.active_sprint.id} if context.active_sprint else set()
         epic_ids = {epic.id for epic in context.active_epics}
@@ -1367,7 +1360,6 @@ class WorkflowService:
         }
 
         def _valid_source_refs(source: str, refs: list[str]) -> list[str]:
-            nonlocal source_warning_added
             if source == "INFERRED":
                 return []
             allowed = {
@@ -1377,18 +1369,11 @@ class WorkflowService:
                 "AUDIT": audit_refs,
                 "COMMENT": set(),
             }.get(source, set())
-            valid = [ref for ref in refs if ref in allowed]
-            if refs and len(valid) != len(refs):
-                source_warning_added = True
-            return valid
+            return [ref for ref in refs if ref in allowed]
 
         def _sanitize_bullet(bullet):
             refs = _valid_source_refs(bullet.source, bullet.source_refs)
             return bullet.model_copy(update={"source_refs": refs})
-
-        def _sanitize_watch_out(watch_out: WatchOutDto) -> WatchOutDto:
-            refs = _valid_source_refs(watch_out.source, watch_out.source_refs)
-            return watch_out.model_copy(update={"source_refs": refs})
 
         def _thin_epic_reason(reason: str) -> bool:
             normalized = reason.strip().lower()
@@ -1434,6 +1419,22 @@ class WorkflowService:
             return corrected[:5]
 
         # Deterministic pass-throughs — server-of-truth values overwrite whatever the LLM emits.
+        past_highlights: list[BriefingBulletDto] = []
+        for epic in context.active_epics:
+            if epic.status == "DONE":
+                past_highlights.append(
+                    BriefingBulletDto(text=epic.title, source="EPIC", source_refs=[epic.id])
+                )
+        past_highlights = past_highlights[:4]
+
+        upcoming_goals: list[BriefingBulletDto] = []
+        for epic in context.active_epics:
+            if epic.status == "TODO":
+                upcoming_goals.append(
+                    BriefingBulletDto(text=epic.title, source="EPIC", source_refs=[epic.id])
+                )
+        upcoming_goals = upcoming_goals[:4]
+
         sprint_cadence = (
             SprintCadenceDto(
                 days_remaining=context.sprint_cadence.days_remaining,
@@ -1444,36 +1445,6 @@ class WorkflowService:
             if context.sprint_cadence is not None
             else None
         )
-        skill_alignment = (
-            SkillAlignmentDto(
-                matching_skills=list(context.skill_alignment.matching_skills),
-                suggested_skills=list(context.skill_alignment.suggested_skills),
-            )
-            if context.skill_alignment is not None
-            else SkillAlignmentDto()
-        )
-        glossary = [
-            GlossaryEntryDto(term=entry.term, kind=entry.kind, definition=entry.definition)
-            for entry in context.glossary
-        ]
-        key_resources = [
-            KeyResourceDto(
-                label=resource.label,
-                deep_link=resource.deep_link,
-                description=resource.description,
-                kind=resource.kind,
-            )
-            for resource in context.key_resources
-        ]
-        checklist = [
-            ChecklistItemDto(
-                id=item.id,
-                label=item.label,
-                deep_link=item.deep_link,
-                kind=item.kind,
-            )
-            for item in context.checklist_seed
-        ]
 
         def _sanitize_llm(model: OnboardingBriefingLlmDto) -> OnboardingBriefingLlmDto:
             corrected_pointers: list[TeammatePointerDto] = []
@@ -1505,37 +1476,14 @@ class WorkflowService:
                     "effort_label": truth.effort_label,
                     "epic_title": truth.epic_title,
                 }))
-            recent_updates = [
-                bullet
-                for bullet in (_sanitize_bullet(item) for item in model.recent_updates)
-                if bullet.source != "INFERRED" and bullet.source_refs
-            ]
             suggested_next_steps = [_sanitize_bullet(item) for item in model.suggested_next_steps]
-            if checklist or context.project_maturity == "ACTIVE":
+            if context.project_maturity == "ACTIVE":
                 suggested_next_steps = []
-            elif context.project_maturity not in {"EMPTY", "EARLY"}:
-                suggested_next_steps = []
-            your_focus = model.your_focus
-            if your_focus is not None:
-                your_focus = your_focus.model_copy(update={
-                    "open_issue_ids": [issue_id for issue_id in your_focus.open_issue_ids if issue_id in issue_ids],
-                    "suggested_first_steps": [
-                        _sanitize_bullet(item)
-                        for item in your_focus.suggested_first_steps
-                    ],
-                })
-            source_warnings = list(model.source_warnings)
-            if source_warning_added:
-                source_warnings.append("Some source links were removed because they did not match the project context.")
             return model.model_copy(update={
                 "team_pointers": corrected_pointers,
                 "quick_wins": corrected_quick_wins,
                 "active_epics": _sanitize_epics(model.active_epics),
-                "recent_updates": recent_updates,
-                "your_focus": your_focus,
-                "watch_outs": [_sanitize_watch_out(item) for item in model.watch_outs],
                 "suggested_next_steps": suggested_next_steps,
-                "source_warnings": source_warnings,
             })
 
         llm_response = self._execute_structured(
@@ -1549,7 +1497,7 @@ class WorkflowService:
                 model_tier="reasoning",
                 fallback_model_tiers=("fast",),
                 entity_type="PROJECT",
-                max_output_tokens=1_500,
+                max_output_tokens=2_000,
                 provider_timeout_seconds=ONBOARDING_BRIEFING_PROVIDER_TIMEOUT_SECONDS,
             ),
             prompt_context={
@@ -1566,18 +1514,12 @@ class WorkflowService:
             project_summary=llm_result.project_summary,
             active_sprint=llm_result.active_sprint,
             active_epics=llm_result.active_epics,
-            recent_updates=llm_result.recent_updates,
-            your_focus=llm_result.your_focus,
-            watch_outs=llm_result.watch_outs,
+            past_highlights=past_highlights,
             team_pointers=llm_result.team_pointers,
             suggested_next_steps=llm_result.suggested_next_steps,
             quick_wins=llm_result.quick_wins,
+            upcoming_goals=upcoming_goals,
             sprint_cadence=sprint_cadence,
-            skill_alignment=skill_alignment,
-            glossary=glossary,
-            key_resources=key_resources,
-            checklist=checklist,
-            source_warnings=llm_result.source_warnings,
             project_maturity=context.project_maturity,
             generated_at=datetime.now(UTC).isoformat(),
         )
