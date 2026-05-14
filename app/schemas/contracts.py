@@ -653,6 +653,8 @@ class OnboardingBriefingLlmDto(NovaTaskBaseModel):
     (past_highlights, upcoming_goals, sprint_cadence) are server-filled and
     intentionally absent here so the model has fewer fields to keep consistent."""
 
+    model_config = ConfigDict(extra="ignore")
+
     headline: str
     project_summary: str
     active_sprint: SprintBriefDto | None = None

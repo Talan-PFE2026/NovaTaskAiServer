@@ -48,7 +48,7 @@ def test_sprint_overload_prompt_handles_missing_optional_carryover_metrics() -> 
 def test_onboarding_briefing_prompt_renders_snake_case_context() -> None:
     registry = PromptRegistry(Path("app/prompts"))
 
-    _, user_prompt, _ = registry.render(
+    system_prompt, user_prompt, _ = registry.render(
         "onboarding_briefing",
         "v1",
         {
@@ -72,3 +72,8 @@ def test_onboarding_briefing_prompt_renders_snake_case_context() -> None:
 
     assert 'member "Amina"' in user_prompt
     assert "The project has no real activity yet" in user_prompt
+    rendered_prompt = system_prompt + "\n" + user_prompt
+    assert "your_focus" not in rendered_prompt
+    assert "watch_outs" not in rendered_prompt
+    assert "source_warnings" not in rendered_prompt
+    assert "checklist_seed" not in rendered_prompt

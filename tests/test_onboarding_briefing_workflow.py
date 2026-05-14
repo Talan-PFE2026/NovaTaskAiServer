@@ -424,6 +424,35 @@ def test_source_refs_are_sanitized_against_context() -> None:
     session.close()
 
 
+def test_llm_briefing_schema_ignores_removed_provider_fields() -> None:
+    parsed = OnboardingBriefingLlmDto.model_validate({
+        "headline": "Start with Sprint 1",
+        "projectSummary": "Use the active sprint and quick wins to pick your first action.",
+        "activeSprint": None,
+        "activeEpics": [],
+        "teamPointers": [],
+        "suggestedNextSteps": [],
+        "quickWins": [],
+        "yourFocus": {
+            "openIssueIds": ["issue-1"],
+            "suggestedFirstSteps": ["Review the first issue."],
+        },
+        "watchOuts": [
+            {
+                "text": "A stale provider extra should not fail parsing.",
+                "severity": "MEDIUM",
+                "source": "ISSUE",
+                "sourceRefs": ["issue-1"],
+            },
+        ],
+    })
+
+    dumped = parsed.model_dump(by_alias=True)
+    assert dumped["headline"] == "Start with Sprint 1"
+    assert "yourFocus" not in dumped
+    assert "watchOuts" not in dumped
+
+
 def test_generation_failure_propagates_error() -> None:
     session = _session()
     member_id = "member-4"
