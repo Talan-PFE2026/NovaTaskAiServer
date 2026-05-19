@@ -100,6 +100,9 @@ class ReindexJob(Base):
     started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     error_message: Mapped[str | None] = mapped_column(Text)
+    # Lease timestamp refreshed at claim and after each page commit. A stale
+    # claimed_at lets _claim_next_reindex_job re-claim jobs whose worker died.
+    claimed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 Index(

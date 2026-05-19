@@ -395,6 +395,8 @@ class WorkflowService:
         # constructions of WorkflowService stay lightweight.
         self._session_factory = session_factory
 
+    _MAX_RUN_ERROR_MESSAGE_CHARS = 2_000
+
     def _persist_run_failure(
         self,
         *,
@@ -405,23 +407,32 @@ class WorkflowService:
         model: str,
         prompt_version: str,
         error: BaseException,
+        request_id: str | None = None,
     ) -> None:
         if self._session_factory is None:
             return
         try:
+            audit_run = AIRun(
+                feature=feature,
+                project_id=project_id,
+                actor_id=actor_id,
+                status="FAILED",
+                provider=provider,
+                model=model,
+                prompt_version=prompt_version,
+                completed_at=datetime.now(UTC),
+                error_message=str(error)[: self._MAX_RUN_ERROR_MESSAGE_CHARS],
+            )
             with self._session_factory() as audit_db:
-                audit_db.add(AIRun(
-                    feature=feature,
-                    project_id=project_id,
-                    actor_id=actor_id,
-                    status="FAILED",
-                    provider=provider,
-                    model=model,
-                    prompt_version=prompt_version,
-                    completed_at=datetime.now(UTC),
-                    error_message=str(error),
-                ))
+                audit_db.add(audit_run)
                 audit_db.commit()
+                audit_id = audit_run.id
+            logger.warning(
+                "Persisted failure audit feature=%s request_id=%s audit_run_id=%s",
+                feature,
+                request_id,
+                audit_id,
+            )
         except Exception:
             logger.exception(
                 "Failed to persist run failure audit feature=%s project_id=%s",
@@ -523,8 +534,9 @@ class WorkflowService:
                 actor_id=request.actor.user_id,
                 provider=resolved.provider_name,
                 model=resolved.model_name,
-                prompt_version="v1",
+                prompt_version=run.prompt_version,
                 error=exc,
+                request_id=request.request_id,
             )
             duration_ms = round((perf_counter() - started_at) * 1000, 2)
             logger.exception(
@@ -1865,6 +1877,7 @@ class WorkflowService:
                 model=resolved.model_name,
                 prompt_version=plan.prompt_version,
                 error=exc,
+                request_id=request.request_id,
             )
             duration_ms = round((perf_counter() - started_at) * 1000, 2)
             logger.exception(

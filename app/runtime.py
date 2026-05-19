@@ -63,7 +63,83 @@ class ServiceRuntime:
             with self.engine.begin() as connection:
                 connection.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
             Base.metadata.create_all(self.engine)
+            # create_all only creates missing TABLES — it won't add new
+            # constraints to a table that already exists. Apply them
+            # idempotently so dev databases bootstrapped on older revisions
+            # don't trip ON CONFLICT at runtime.
+            self._bootstrap_schema_constraints()
+        self._verify_required_constraints()
         logger.info("Service runtime ready")
+
+    def _bootstrap_schema_constraints(self) -> None:
+        with self.engine.begin() as connection:
+            # Dedupe rows that would violate uq_documents_project_entity.
+            connection.execute(text(
+                """
+                WITH ranked AS (
+                    SELECT id,
+                           ROW_NUMBER() OVER (
+                               PARTITION BY project_id, entity_type, entity_id
+                               ORDER BY source_updated_at DESC NULLS LAST, id ASC
+                           ) AS rn
+                    FROM documents
+                )
+                DELETE FROM document_chunks
+                WHERE document_id IN (SELECT id FROM ranked WHERE rn > 1)
+                """
+            ))
+            connection.execute(text(
+                """
+                WITH ranked AS (
+                    SELECT id,
+                           ROW_NUMBER() OVER (
+                               PARTITION BY project_id, entity_type, entity_id
+                               ORDER BY source_updated_at DESC NULLS LAST, id ASC
+                           ) AS rn
+                    FROM documents
+                )
+                DELETE FROM documents
+                WHERE id IN (SELECT id FROM ranked WHERE rn > 1)
+                """
+            ))
+            connection.execute(text(
+                """
+                DO $$
+                BEGIN
+                    IF NOT EXISTS (
+                        SELECT 1 FROM pg_constraint
+                        WHERE conname = 'uq_documents_project_entity'
+                    ) THEN
+                        ALTER TABLE documents
+                        ADD CONSTRAINT uq_documents_project_entity
+                        UNIQUE (project_id, entity_type, entity_id);
+                    END IF;
+                END $$
+                """
+            ))
+            connection.execute(text(
+                "ALTER TABLE reindex_jobs ADD COLUMN IF NOT EXISTS claimed_at TIMESTAMP WITH TIME ZONE"
+            ))
+
+    def _verify_required_constraints(self) -> None:
+        with self.engine.connect() as connection:
+            constraint_present = connection.execute(text(
+                "SELECT 1 FROM pg_constraint WHERE conname = 'uq_documents_project_entity'"
+            )).scalar_one_or_none()
+            if constraint_present is None:
+                raise RuntimeError(
+                    "Required constraint uq_documents_project_entity is missing on documents. "
+                    "Run 'alembic upgrade head' before starting the service, or enable AUTO_CREATE_SCHEMA in dev."
+                )
+            claimed_at_present = connection.execute(text(
+                "SELECT 1 FROM information_schema.columns "
+                "WHERE table_name = 'reindex_jobs' AND column_name = 'claimed_at'"
+            )).scalar_one_or_none()
+            if claimed_at_present is None:
+                raise RuntimeError(
+                    "Required column reindex_jobs.claimed_at is missing. "
+                    "Run 'alembic upgrade head' before starting the service, or enable AUTO_CREATE_SCHEMA in dev."
+                )
 
 
 @lru_cache(maxsize=1)

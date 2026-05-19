@@ -1,10 +1,13 @@
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
+import logging
 from time import sleep
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import and_, or_, select
+
+logger = logging.getLogger(__name__)
 
 from app.db.models import ReindexJob
 from app.retrieval.service import IndexDocumentInput
@@ -14,6 +17,9 @@ from app.schemas.contracts import IndexDocumentDto
 SUPPORTED_INDEX_ENTITY_TYPES = {"ISSUE", "COMMENT", "ATTACHMENT"}
 REINDEX_JOB_TYPE = "FULL_PROJECT"
 REINDEX_POLL_INTERVAL_SECONDS = 5.0
+# After this much wall time without a heartbeat, a RUNNING job is treated as
+# abandoned (worker died, OOM, deploy mid-flight) and re-claimable.
+REINDEX_CLAIM_LEASE_SECONDS = 600.0
 
 
 def _payload_value(payload: dict[str, Any], *keys: str) -> str | None:
@@ -196,7 +202,7 @@ def _process_next_reindex_job(runtime) -> bool:
         return False
     job_id, project_id = claimed
     try:
-        _run_reindex_job(runtime, project_id)
+        _run_reindex_job(runtime, project_id, job_id=job_id)
     except Exception as exc:
         _mark_reindex_job_failed(runtime, job_id, exc)
         raise
@@ -207,13 +213,24 @@ def _process_next_reindex_job(runtime) -> bool:
 def _claim_next_reindex_job(runtime) -> tuple[str, str] | None:
     # Short transaction: lock + flip QUEUED → RUNNING + commit. Deduplication
     # still holds because skip_locked sees the row until commit, and after
-    # commit the WHERE status == 'QUEUED' filter excludes it for other workers.
+    # commit the WHERE filter (QUEUED, or RUNNING with stale lease) excludes
+    # it for other workers. RUNNING-with-stale-lease covers worker crashes.
+    stale_cutoff = datetime.now(UTC) - timedelta(seconds=REINDEX_CLAIM_LEASE_SECONDS)
     with runtime.session_factory() as db:
         job = db.execute(
             select(ReindexJob)
             .where(
                 ReindexJob.job_type == REINDEX_JOB_TYPE,
-                ReindexJob.status == "QUEUED",
+                or_(
+                    ReindexJob.status == "QUEUED",
+                    and_(
+                        ReindexJob.status == "RUNNING",
+                        or_(
+                            ReindexJob.claimed_at.is_(None),
+                            ReindexJob.claimed_at < stale_cutoff,
+                        ),
+                    ),
+                ),
             )
             .order_by(ReindexJob.started_at.asc())
             .limit(1)
@@ -221,10 +238,27 @@ def _claim_next_reindex_job(runtime) -> tuple[str, str] | None:
         ).scalar_one_or_none()
         if job is None:
             return None
+        was_stale = job.status == "RUNNING"
         job.status = "RUNNING"
+        job.claimed_at = datetime.now(UTC)
         job_id, project_id = job.id, job.project_id
         db.commit()
+        if was_stale:
+            logger.warning(
+                "Reclaimed stale reindex job job_id=%s project_id=%s",
+                job_id,
+                project_id,
+            )
         return job_id, project_id
+
+
+def _refresh_reindex_claim(runtime, job_id: str) -> None:
+    with runtime.session_factory() as db:
+        job = db.get(ReindexJob, job_id)
+        if job is None:
+            return
+        job.claimed_at = datetime.now(UTC)
+        db.commit()
 
 
 def _mark_reindex_job_completed(runtime, job_id: str) -> None:
@@ -248,7 +282,7 @@ def _mark_reindex_job_failed(runtime, job_id: str, error: BaseException) -> None
         db.commit()
 
 
-def _run_reindex_job(runtime, project_id: str) -> None:
+def _run_reindex_job(runtime, project_id: str, job_id: str | None = None) -> None:
     # Soft-delete in its own short transaction so the embedding-heavy work
     # below runs without a long-held delete lock or snapshot.
     with runtime.session_factory() as db:
@@ -278,6 +312,10 @@ def _run_reindex_job(runtime, project_id: str) -> None:
                             document=document,
                         )
                     db.commit()
+                # Refresh the lease so the stale-claim sweeper doesn't pick
+                # the job up out from under us during long projects.
+                if job_id is not None:
+                    _refresh_reindex_claim(runtime, job_id)
             if not page.has_next:
                 break
             page_number += 1
