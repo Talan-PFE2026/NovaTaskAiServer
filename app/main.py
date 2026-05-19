@@ -8,6 +8,7 @@ from uuid import uuid4
 import uvicorn
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
+from sqlalchemy import text
 
 from app.api.routes import router
 from app.core.config import get_settings
@@ -149,6 +150,26 @@ def create_app() -> FastAPI:
             duration_ms,
         )
         return response
+
+    # Liveness and readiness probes live outside the /v1 router so
+    # orchestrators (Docker, k8s) can hit them without internal auth.
+    @app.get("/health", include_in_schema=False)
+    def health() -> dict[str, str]:
+        return {"status": "ok"}
+
+    @app.get("/ready", include_in_schema=False)
+    def ready() -> JSONResponse:
+        try:
+            runtime = get_runtime()
+            with runtime.engine.connect() as connection:
+                connection.execute(text("SELECT 1"))
+        except Exception as exc:
+            logger.warning("Readiness check failed: %s", exc)
+            return JSONResponse(
+                status_code=503,
+                content={"status": "not_ready", "detail": str(exc)},
+            )
+        return JSONResponse(status_code=200, content={"status": "ready"})
 
     app.include_router(router)
     return app
