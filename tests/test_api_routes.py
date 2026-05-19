@@ -171,6 +171,7 @@ def runtime(monkeypatch: pytest.MonkeyPatch) -> tuple[SimpleNamespace, Recording
         embedding_model="embedding-model",
         trusted_caller_service_name="novatask-backend",
         trusted_caller_api_key="super-secret",
+        event_dispatch_max_pending=512,
     )
     fake_runtime = SimpleNamespace(
         settings=settings,
@@ -182,6 +183,7 @@ def runtime(monkeypatch: pytest.MonkeyPatch) -> tuple[SimpleNamespace, Recording
             submit=lambda fn, *args, **kwargs: fn(*args, **kwargs),
             shutdown=lambda wait=True: None,
         ),
+        event_dispatch_pending_count=lambda: 0,
     )
     monkeypatch.setattr(main_module, "get_runtime", lambda: fake_runtime)
     monkeypatch.setattr(dependencies_module, "get_runtime", lambda: fake_runtime)

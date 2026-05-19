@@ -86,8 +86,30 @@ class Settings(BaseSettings):
     db_pool_recycle_seconds: int = Field(default=1800, alias="DB_POOL_RECYCLE_SECONDS")
     db_pool_timeout_seconds: int = Field(default=10, alias="DB_POOL_TIMEOUT_SECONDS")
 
+    # Backpressure cap for /events/index-sync. ThreadPoolExecutor's internal
+    # queue is unbounded by default — without a cap, a burst of inbound
+    # events can pile up indefinitely. When this many tasks are already
+    # pending dispatch, the route rejects with 503 so callers retry/back off.
+    event_dispatch_max_pending: int = Field(default=512, alias="EVENT_DISPATCH_MAX_PENDING")
+
+    # Number of independent reindex worker threads to spawn from the runner.
+    # Safe to raise because _claim_next_reindex_job already uses SELECT FOR
+    # UPDATE SKIP LOCKED + claim leases. Set to 1 to disable concurrency.
+    reindex_worker_count: int = Field(default=2, alias="REINDEX_WORKER_COUNT")
+
+    # Hard cap on attachment payload size during indexing. A malicious or
+    # accidentally-huge upload (multi-hundred-MB PDF) would otherwise load
+    # fully into memory in PdfReader/DocxDocument and OOM the worker.
+    # 20 MiB by default; raise via env if you actually expect bigger files.
+    attachment_max_bytes: int = Field(default=20 * 1024 * 1024, alias="ATTACHMENT_MAX_BYTES")
+
     @model_validator(mode="after")
     def apply_local_connection_defaults(self) -> "Settings":
+        if self.environment == "production" and self.auto_create_schema:
+            raise ValueError(
+                "AUTO_CREATE_SCHEMA must be false in production. "
+                "Run 'alembic upgrade head' to apply migrations instead."
+            )
         if not self.database_url:
             self.database_url = (
                 "postgresql+psycopg://"

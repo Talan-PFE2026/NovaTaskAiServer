@@ -11,6 +11,7 @@ from app.core.config import get_settings
 from app.core.exceptions import runtime_initialization_error
 from app.runtime import ServiceRuntime, get_runtime
 from app.schemas.contracts import AiActorDto
+from app.workflows.idempotency import set_current_idempotency_key
 
 logger = logging.getLogger(__name__)
 
@@ -91,3 +92,18 @@ def ensure_request_id(
     x_request_id: str | None = Header(default=None, alias="X-Request-Id"),
 ) -> str:
     return x_request_id or str(uuid4())
+
+
+def capture_idempotency_key(
+    x_idempotency_key: str | None = Header(default=None, alias="X-Idempotency-Key"),
+) -> str | None:
+    # Stash the key on a contextvar so _execute_structured can short-circuit
+    # without every execute_* method having to thread the value through.
+    # The header is bounded by IdempotencyRecord.key length (128).
+    if x_idempotency_key is not None and len(x_idempotency_key) > 128:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="X-Idempotency-Key must be 128 characters or fewer.",
+        )
+    set_current_idempotency_key(x_idempotency_key)
+    return x_idempotency_key

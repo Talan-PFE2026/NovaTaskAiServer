@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import logging
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from typing import Any, Literal, Sequence, TypeVar
@@ -12,6 +13,13 @@ from app.schemas.contracts import ProviderName
 
 MessageRole = Literal["system", "user", "assistant"]
 SchemaT = TypeVar("SchemaT", bound=BaseModel)
+
+logger = logging.getLogger(__name__)
+
+# Cap on the raw model output we splice into the repair prompt. A reasoning
+# model can easily produce multi-KB output; embedding all of it back into a
+# follow-up call wastes the NVIDIA 40 RPM budget for no extra signal.
+MAX_REPAIR_RAW_OUTPUT_CHARS = 4000
 
 
 @dataclass(slots=True)
@@ -87,6 +95,15 @@ class ChatModel(ABC):
         except (json.JSONDecodeError, ValidationError, ValueError, TypeError):
             repair_executor = repair_model or self
             repair_request_options = repair_options or options
+            truncated_raw = raw[:MAX_REPAIR_RAW_OUTPUT_CHARS]
+            logger.warning(
+                "Repair attempt fired provider=%s model=%s schema=%s raw_len=%d truncated=%s",
+                repair_executor.provider,
+                repair_request_options.model,
+                schema.__name__,
+                len(raw),
+                len(raw) > MAX_REPAIR_RAW_OUTPUT_CHARS,
+            )
             repair_messages = list(messages)
             repair_messages.append(
                 PromptMessage(
@@ -94,7 +111,7 @@ class ChatModel(ABC):
                     content=(
                         "Repair the following model output into valid JSON matching the schema. "
                         "Return JSON only.\n"
-                        f"Schema:\n{schema_json}\n\nOutput:\n{raw}"
+                        f"Schema:\n{schema_json}\n\nOutput:\n{truncated_raw}"
                     ),
                 ),
             )

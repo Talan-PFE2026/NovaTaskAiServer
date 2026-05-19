@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
 
 from app.api.dependencies import (
+    capture_idempotency_key,
     ensure_request_id,
     get_db_session,
     get_search_actor,
@@ -52,7 +53,10 @@ from app.schemas.contracts import (
 )
 from app.tasks.indexing import queue_reindex_project
 
-router = APIRouter(prefix="/v1", dependencies=[Depends(verify_internal_auth)])
+router = APIRouter(
+    prefix="/v1",
+    dependencies=[Depends(verify_internal_auth), Depends(capture_idempotency_key)],
+)
 
 
 def _required_payload_id(value: str | None, field_name: str) -> str:
@@ -232,6 +236,12 @@ def ingest_domain_event(
     event: AiIndexSyncEventDto,
     runtime: Annotated[ServiceRuntime, Depends(get_service_runtime)],
 ) -> None:
+    max_pending = runtime.settings.event_dispatch_max_pending
+    if runtime.event_dispatch_pending_count() >= max_pending:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Event dispatch queue is full; retry shortly.",
+        )
     runtime.event_dispatch_executor.submit(safe_dispatch_domain_event, event)
 
 

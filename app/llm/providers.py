@@ -12,6 +12,7 @@ from pydantic import BaseModel, ValidationError
 from app.core.exceptions import ServiceError, provider_request_error, provider_response_error
 from app.core.config import Settings
 from app.llm.base import (
+    MAX_REPAIR_RAW_OUTPUT_CHARS,
     ChatGenerationOptions,
     ChatModel,
     EmbeddingModel,
@@ -410,6 +411,15 @@ class GroqChatModel(ChatModel):
         except (json.JSONDecodeError, ValidationError, ValueError, TypeError):
             repair_executor = repair_model or self
             repair_request_options = repair_options or options
+            truncated_raw = raw[:MAX_REPAIR_RAW_OUTPUT_CHARS]
+            logger.warning(
+                "Repair attempt fired provider=%s model=%s schema=%s raw_len=%d truncated=%s",
+                repair_executor.provider,
+                repair_request_options.model,
+                schema.__name__,
+                len(raw),
+                len(raw) > MAX_REPAIR_RAW_OUTPUT_CHARS,
+            )
             repair_messages = list(messages)
             repair_messages.append(
                 PromptMessage(
@@ -417,7 +427,7 @@ class GroqChatModel(ChatModel):
                     content=(
                         "Repair the following model output into valid JSON matching the schema. "
                         "Return a JSON object only.\n"
-                        f"Schema:\n{schema_json}\n\nOutput:\n{raw}"
+                        f"Schema:\n{schema_json}\n\nOutput:\n{truncated_raw}"
                     ),
                 ),
             )

@@ -19,6 +19,7 @@ from app.llm.base import ChatGenerationOptions, PromptMessage
 from app.llm.registry import ProviderRegistry
 from app.prompts.registry import PromptRegistry
 from app.retrieval.service import RetrievalService
+from app.workflows import idempotency
 from app.schemas.contracts import (
     AiExecuteRequest,
     AiExecuteResponse,
@@ -1784,6 +1785,20 @@ class WorkflowService:
         response_warnings: list[str] | None = None,
     ) -> AiExecuteResponse[SchemaT]:
         started_at = perf_counter()
+
+        idempotency_key = idempotency.get_current_idempotency_key()
+        cached_response = idempotency.lookup(
+            db, feature=plan.feature, key=idempotency_key
+        )
+        if cached_response is not None:
+            logger.info(
+                "Idempotency cache hit feature=%s request_id=%s key=%s",
+                plan.feature,
+                request.request_id,
+                idempotency_key,
+            )
+            return AiExecuteResponse[response_model].model_validate(cached_response)
+
         initial_resolved = self.provider_registry.resolve_chat_model(plan.feature, plan.model_tier)
         resolved = initial_resolved
         logger.info(
@@ -1854,7 +1869,7 @@ class WorkflowService:
                 resolved.model_name,
                 duration_ms,
             )
-            return AiExecuteResponse[SchemaT](
+            response = AiExecuteResponse[SchemaT](
                 suggestion_id=suggestion_id,
                 feature=plan.feature,
                 status="READY",
@@ -1864,6 +1879,14 @@ class WorkflowService:
                 warnings=response_warnings or [],
                 result=generated,
             )
+            if idempotency_key:
+                idempotency.store(
+                    db,
+                    feature=plan.feature,
+                    key=idempotency_key,
+                    response_json=response.model_dump(by_alias=True, mode="json"),
+                )
+            return response
         except Exception as exc:
             self._commit_run_failure(db, run_id, exc, fallback_audit={
                 "feature": plan.feature,
@@ -1906,6 +1929,11 @@ class WorkflowService:
             latest.completed_at = datetime.now(UTC)
             latest.error_message = str(error)[: self._MAX_RUN_ERROR_MESSAGE_CHARS]
             db.commit()
+            logger.warning(
+                "Marked run FAILED in-session run_id=%s feature=%s",
+                run_id,
+                fallback_audit.get("feature"),
+            )
         except Exception:
             logger.exception(
                 "In-session failure commit failed; falling back to fresh-session audit run_id=%s",

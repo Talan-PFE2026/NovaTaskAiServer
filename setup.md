@@ -255,6 +255,7 @@ Check that both services are reachable:
 - If you change Python code, restart the local `uvicorn` process.
 - If you change worker or Kafka-consumer code, recreate the AI Docker containers.
 - If generation endpoints work but semantic search is empty, check Kafka relay and AI event-consumer logs next.
+- `AUTO_CREATE_SCHEMA=true` is for local development only. Production uses `alembic upgrade head`; the service refuses to start with `ENVIRONMENT=production` and `AUTO_CREATE_SCHEMA=true`.
 
 ## Useful Logs
 

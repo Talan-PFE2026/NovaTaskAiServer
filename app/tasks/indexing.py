@@ -240,7 +240,12 @@ def _claim_next_reindex_job(runtime) -> tuple[str, str] | None:
             return None
         was_stale = job.status == "RUNNING"
         job.status = "RUNNING"
-        job.claimed_at = datetime.now(UTC)
+        now = datetime.now(UTC)
+        job.claimed_at = now
+        # Refresh started_at to the actual work-begin time so "how long has
+        # this been running?" reflects the current attempt rather than the
+        # original enqueue (or the previous, abandoned claim).
+        job.started_at = now
         job_id, project_id = job.id, job.project_id
         db.commit()
         if was_stale:

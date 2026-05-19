@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from decimal import Decimal
+import logging
 
 import httpx
 from docx import Document as DocxDocument
@@ -10,6 +12,35 @@ from pypdf import PdfReader
 from sqlalchemy import delete, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
+
+logger = logging.getLogger(__name__)
+
+
+class AttachmentTooLargeError(Exception):
+    """Raised when a streamed attachment exceeds the configured byte cap."""
+
+    def __init__(self, observed_bytes: int, max_bytes: int) -> None:
+        super().__init__(
+            f"Attachment exceeded the configured size cap: {observed_bytes} > {max_bytes}",
+        )
+        self.observed_bytes = observed_bytes
+        self.max_bytes = max_bytes
+
+
+def _read_capped_stream(chunks: Iterable[bytes], max_bytes: int) -> bytes:
+    """Accumulate chunks into bytes, aborting once max_bytes is exceeded.
+
+    Centralizes the size guard so it can be unit-tested without a live
+    httpx stream.
+    """
+    buffer = bytearray()
+    for chunk in chunks:
+        if not chunk:
+            continue
+        buffer.extend(chunk)
+        if len(buffer) > max_bytes:
+            raise AttachmentTooLargeError(len(buffer), max_bytes)
+    return bytes(buffer)
 
 from app.clients.novatask.internal_client import NovaTaskInternalClient
 from app.core.config import Settings
@@ -319,17 +350,62 @@ class RetrievalService:
         attachment_id: str,
     ) -> tuple[str, dict]:
         attachment = internal_client.get_attachment_download_url(attachment_id, request_id)
+        max_bytes = self.settings.attachment_max_bytes
+        timeout_seconds = self.settings.internal_request_timeout_seconds
+        metadata = attachment.as_dict()
+
+        # Cheap pre-flight: if the storage backend advertised a Content-Length
+        # that already exceeds the cap, skip the download entirely.
         try:
-            response = httpx.get(attachment.download_url, timeout=self.settings.internal_request_timeout_seconds)
-            response.raise_for_status()
+            with httpx.stream(
+                "GET",
+                attachment.download_url,
+                timeout=timeout_seconds,
+            ) as response:
+                response.raise_for_status()
+                declared = response.headers.get("Content-Length")
+                if declared is not None:
+                    try:
+                        declared_bytes = int(declared)
+                    except ValueError:
+                        declared_bytes = None
+                    if declared_bytes is not None and declared_bytes > max_bytes:
+                        logger.warning(
+                            "Skipping oversized attachment attachment_id=%s declared_bytes=%s max_bytes=%s",
+                            attachment_id,
+                            declared_bytes,
+                            max_bytes,
+                        )
+                        return "", {
+                            **metadata,
+                            "extractionSkippedReason": "attachment_exceeds_max_bytes",
+                            "observedBytes": declared_bytes,
+                            "maxBytes": max_bytes,
+                        }
+                try:
+                    content = _read_capped_stream(response.iter_bytes(), max_bytes)
+                except AttachmentTooLargeError as exc:
+                    logger.warning(
+                        "Skipping oversized attachment attachment_id=%s observed_bytes=%s max_bytes=%s",
+                        attachment_id,
+                        exc.observed_bytes,
+                        exc.max_bytes,
+                    )
+                    return "", {
+                        **metadata,
+                        "extractionSkippedReason": "attachment_exceeds_max_bytes",
+                        "observedBytes": exc.observed_bytes,
+                        "maxBytes": exc.max_bytes,
+                    }
         except Exception as exc:
             raise internal_service_request_error(
                 exc,
                 service_name="attachment storage",
                 base_url=attachment.download_url,
-                timeout_seconds=self.settings.internal_request_timeout_seconds,
+                timeout_seconds=timeout_seconds,
                 operation=f"downloading attachment '{attachment_id}'",
             ) from exc
+
         extractor = AttachmentTextExtractor()
-        text = extractor.extract(response.content, attachment.mime_type, attachment.filename)
-        return text, attachment.as_dict()
+        text = extractor.extract(content, attachment.mime_type, attachment.filename)
+        return text, metadata

@@ -4,7 +4,7 @@ from datetime import datetime
 from uuid import uuid4
 
 from pgvector.sqlalchemy import Vector
-from sqlalchemy import DateTime, ForeignKey, Index, JSON, String, Text, UniqueConstraint, func
+from sqlalchemy import DateTime, ForeignKey, Index, Integer, JSON, String, Text, UniqueConstraint, func
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 
@@ -103,6 +103,19 @@ class ReindexJob(Base):
     # Lease timestamp refreshed at claim and after each page commit. A stale
     # claimed_at lets _claim_next_reindex_job re-claim jobs whose worker died.
     claimed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class IdempotencyRecord(Base):
+    __tablename__ = "idempotency_records"
+
+    # Client-supplied X-Idempotency-Key. Treated as opaque; bounded length so
+    # a misbehaving caller can't blow up the index page.
+    key: Mapped[str] = mapped_column(String(128), primary_key=True)
+    feature: Mapped[str] = mapped_column(String(64), index=True)
+    response_json: Mapped[dict] = mapped_column(JSON)
+    status_code: Mapped[int] = mapped_column(Integer)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
 
 
 Index(

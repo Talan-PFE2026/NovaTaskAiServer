@@ -18,6 +18,11 @@ from app.workflows.service import WorkflowService
 
 logger = logging.getLogger(__name__)
 
+# Stable advisory-lock key for schema bootstrap/verification. Two instances
+# racing on CREATE EXTENSION / ADD CONSTRAINT can collide; the lock auto-
+# releases at transaction commit.
+_SCHEMA_BOOTSTRAP_LOCK_KEY = 0x4E76  # "Nv"
+
 
 class ServiceRuntime:
     def __init__(self) -> None:
@@ -42,6 +47,12 @@ class ServiceRuntime:
             max_workers=4,
             thread_name_prefix="ai-event-dispatch",
         )
+
+    def event_dispatch_pending_count(self) -> int:
+        # ThreadPoolExecutor exposes no public depth metric. Reading the
+        # internal queue is the documented backpressure approach for
+        # CPython's stdlib executor.
+        return self.event_dispatch_executor._work_queue.qsize()  # type: ignore[attr-defined]
 
     def initialize(self) -> None:
         logger.info(
@@ -73,6 +84,10 @@ class ServiceRuntime:
 
     def _bootstrap_schema_constraints(self) -> None:
         with self.engine.begin() as connection:
+            connection.execute(
+                text("SELECT pg_advisory_xact_lock(:key)"),
+                {"key": _SCHEMA_BOOTSTRAP_LOCK_KEY},
+            )
             # Dedupe rows that would violate uq_documents_project_entity.
             connection.execute(text(
                 """
@@ -122,7 +137,11 @@ class ServiceRuntime:
             ))
 
     def _verify_required_constraints(self) -> None:
-        with self.engine.connect() as connection:
+        with self.engine.begin() as connection:
+            connection.execute(
+                text("SELECT pg_advisory_xact_lock(:key)"),
+                {"key": _SCHEMA_BOOTSTRAP_LOCK_KEY},
+            )
             constraint_present = connection.execute(text(
                 "SELECT 1 FROM pg_constraint WHERE conname = 'uq_documents_project_entity'"
             )).scalar_one_or_none()
