@@ -32,6 +32,7 @@ async def lifespan(_: FastAPI):
     try:
         yield
     finally:
+        runtime.event_dispatch_executor.shutdown(wait=False)
         logger.info("Application shutdown complete")
 
 
@@ -125,7 +126,9 @@ def create_app() -> FastAPI:
             response = await call_next(request)
         except Exception:
             duration_ms = round((perf_counter() - started_at) * 1000, 2)
-            logger.exception(
+            # Stack trace is emitted by the global exception handler; this log
+            # carries only request metadata so triage isn't double-counted.
+            logger.error(
                 "Request failed request_id=%s method=%s path=%s duration_ms=%s",
                 request_id,
                 request.method,

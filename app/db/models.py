@@ -4,7 +4,7 @@ from datetime import datetime
 from uuid import uuid4
 
 from pgvector.sqlalchemy import Vector
-from sqlalchemy import DateTime, ForeignKey, Index, JSON, String, Text, func
+from sqlalchemy import DateTime, ForeignKey, Index, JSON, String, Text, UniqueConstraint, func
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 
@@ -60,6 +60,15 @@ class Document(Base):
     source_updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
+    __table_args__ = (
+        UniqueConstraint(
+            "project_id",
+            "entity_type",
+            "entity_id",
+            name="uq_documents_project_entity",
+        ),
+    )
+
     chunks: Mapped[list["DocumentChunk"]] = relationship(back_populates="document")
 
 
@@ -93,7 +102,6 @@ class ReindexJob(Base):
     error_message: Mapped[str | None] = mapped_column(Text)
 
 
-Index("ix_documents_project_entity", Document.project_id, Document.entity_type, Document.entity_id)
 Index(
     "ix_document_chunks_project_entity",
     DocumentChunk.project_id,

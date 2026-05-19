@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from functools import lru_cache
 import logging
 
@@ -33,6 +34,13 @@ class ServiceRuntime:
             provider_registry=self.provider_registry,
             prompt_registry=self.prompt_registry,
             retrieval_service=self.retrieval_service,
+            session_factory=self.session_factory,
+        )
+        # Dedicated pool so /events/index-sync dispatches do not contend with
+        # the Starlette threadpool that serves request handlers.
+        self.event_dispatch_executor = ThreadPoolExecutor(
+            max_workers=4,
+            thread_name_prefix="ai-event-dispatch",
         )
 
     def initialize(self) -> None:

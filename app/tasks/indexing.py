@@ -191,6 +191,23 @@ def run_reindex_worker_forever(poll_interval_seconds: float = REINDEX_POLL_INTER
 
 
 def _process_next_reindex_job(runtime) -> bool:
+    claimed = _claim_next_reindex_job(runtime)
+    if claimed is None:
+        return False
+    job_id, project_id = claimed
+    try:
+        _run_reindex_job(runtime, project_id)
+    except Exception as exc:
+        _mark_reindex_job_failed(runtime, job_id, exc)
+        raise
+    _mark_reindex_job_completed(runtime, job_id)
+    return True
+
+
+def _claim_next_reindex_job(runtime) -> tuple[str, str] | None:
+    # Short transaction: lock + flip QUEUED → RUNNING + commit. Deduplication
+    # still holds because skip_locked sees the row until commit, and after
+    # commit the WHERE status == 'QUEUED' filter excludes it for other workers.
     with runtime.session_factory() as db:
         job = db.execute(
             select(ReindexJob)
@@ -203,27 +220,41 @@ def _process_next_reindex_job(runtime) -> bool:
             .with_for_update(skip_locked=True)
         ).scalar_one_or_none()
         if job is None:
-            return False
-
+            return None
         job.status = "RUNNING"
-        db.flush()
-        try:
-            _run_reindex_job(runtime, db, job.project_id)
-            job.status = "COMPLETED"
-            job.completed_at = datetime.now(UTC)
-            db.commit()
-            return True
-        except Exception as exc:
-            job.status = "FAILED"
-            job.completed_at = datetime.now(UTC)
-            job.error_message = str(exc)
-            db.commit()
-            raise
+        job_id, project_id = job.id, job.project_id
+        db.commit()
+        return job_id, project_id
 
 
-def _run_reindex_job(runtime, db, project_id: str) -> None:
-    runtime.retrieval_service.delete_project_documents(db, project_id)
-    db.flush()
+def _mark_reindex_job_completed(runtime, job_id: str) -> None:
+    with runtime.session_factory() as db:
+        job = db.get(ReindexJob, job_id)
+        if job is None:
+            return
+        job.status = "COMPLETED"
+        job.completed_at = datetime.now(UTC)
+        db.commit()
+
+
+def _mark_reindex_job_failed(runtime, job_id: str, error: BaseException) -> None:
+    with runtime.session_factory() as db:
+        job = db.get(ReindexJob, job_id)
+        if job is None:
+            return
+        job.status = "FAILED"
+        job.completed_at = datetime.now(UTC)
+        job.error_message = str(error)
+        db.commit()
+
+
+def _run_reindex_job(runtime, project_id: str) -> None:
+    # Soft-delete in its own short transaction so the embedding-heavy work
+    # below runs without a long-held delete lock or snapshot.
+    with runtime.session_factory() as db:
+        runtime.retrieval_service.delete_project_documents(db, project_id)
+        db.commit()
+
     for entity_type in ("ISSUE", "COMMENT", "ATTACHMENT"):
         page_number = 0
         while True:
@@ -233,14 +264,20 @@ def _run_reindex_job(runtime, db, project_id: str) -> None:
                 None,
                 page=page_number,
             )
-            for item in page.items:
-                document = IndexDocumentDto.model_validate(item)
-                _index_document_from_contract(
-                    runtime=runtime,
-                    db=db,
-                    request_id=None,
-                    document=document,
-                )
+            if page.items:
+                # One transaction per page bounds lock duration and lets
+                # search see results progressively instead of waiting for the
+                # whole job to finish.
+                with runtime.session_factory() as db:
+                    for item in page.items:
+                        document = IndexDocumentDto.model_validate(item)
+                        _index_document_from_contract(
+                            runtime=runtime,
+                            db=db,
+                            request_id=None,
+                            document=document,
+                        )
+                    db.commit()
             if not page.has_next:
                 break
             page_number += 1

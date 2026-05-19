@@ -176,6 +176,12 @@ def runtime(monkeypatch: pytest.MonkeyPatch) -> tuple[SimpleNamespace, Recording
         settings=settings,
         workflow_service=workflow_service,
         session_factory=lambda: object(),
+        # Inline executor so background submissions run synchronously in tests
+        # — keeps assertions about dispatch deterministic.
+        event_dispatch_executor=SimpleNamespace(
+            submit=lambda fn, *args, **kwargs: fn(*args, **kwargs),
+            shutdown=lambda wait=True: None,
+        ),
     )
     monkeypatch.setattr(main_module, "get_runtime", lambda: fake_runtime)
     monkeypatch.setattr(dependencies_module, "get_runtime", lambda: fake_runtime)
@@ -317,7 +323,7 @@ def test_events_index_sync_returns_accepted_and_dispatches_event(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     dispatched: list[AiIndexSyncEventDto] = []
-    monkeypatch.setattr(routes_module, "dispatch_domain_event", lambda event: dispatched.append(event))
+    monkeypatch.setattr(routes_module, "safe_dispatch_domain_event", lambda event: dispatched.append(event))
 
     event = AiIndexSyncEventDto(
         event_id="event-1",

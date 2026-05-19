@@ -8,6 +8,7 @@ import httpx
 from docx import Document as DocxDocument
 from pypdf import PdfReader
 from sqlalchemy import delete, select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
 
 from app.clients.novatask.internal_client import NovaTaskInternalClient
@@ -105,36 +106,37 @@ class RetrievalService:
         request_id: str | None,
         document_input: IndexDocumentInput,
     ) -> str:
+        # Race-free upsert: INSERT ... ON CONFLICT DO NOTHING relies on the
+        # uq_documents_project_entity unique constraint so concurrent indexers
+        # can't both insert the same (project, entity_type, entity_id) row.
+        insert_stmt = pg_insert(Document).values(
+            project_id=document_input.project_id,
+            entity_type=document_input.entity_type,
+            entity_id=document_input.entity_id,
+            title=document_input.title,
+            source_updated_at=document_input.source_updated_at,
+            deleted_at=None,
+        ).on_conflict_do_nothing(constraint="uq_documents_project_entity")
+        db.execute(insert_stmt)
         existing = db.execute(
             select(Document).where(
                 Document.project_id == document_input.project_id,
                 Document.entity_type == document_input.entity_type,
                 Document.entity_id == document_input.entity_id,
             ),
-        ).scalar_one_or_none()
-        if existing is None:
-            existing = Document(
-                project_id=document_input.project_id,
-                entity_type=document_input.entity_type,
-                entity_id=document_input.entity_id,
-                title=document_input.title,
-                source_updated_at=document_input.source_updated_at,
-                deleted_at=None,
-            )
-            db.add(existing)
-            db.flush()
-        else:
-            if (
-                existing.source_updated_at
-                and document_input.source_updated_at
-                and _as_utc(existing.source_updated_at) > _as_utc(document_input.source_updated_at)
-            ):
-                return existing.id
-            existing.title = document_input.title
-            existing.source_updated_at = document_input.source_updated_at
-            existing.deleted_at = None
-            db.execute(delete(DocumentChunk).where(DocumentChunk.document_id == existing.id))
-            db.flush()
+        ).scalar_one()
+
+        if (
+            existing.source_updated_at
+            and document_input.source_updated_at
+            and _as_utc(existing.source_updated_at) > _as_utc(document_input.source_updated_at)
+        ):
+            return existing.id
+        existing.title = document_input.title
+        existing.source_updated_at = document_input.source_updated_at
+        existing.deleted_at = None
+        db.execute(delete(DocumentChunk).where(DocumentChunk.document_id == existing.id))
+        db.flush()
 
         chunks = self.chunker.chunk_text(document_input.body)
         if not chunks:

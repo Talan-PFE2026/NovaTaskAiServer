@@ -171,6 +171,7 @@ def _base_runtime_for_main() -> SimpleNamespace:
             chat_model_reasoning="qwen3:8b",
             embedding_model="nomic-embed-text",
         ),
+        event_dispatch_executor=SimpleNamespace(shutdown=lambda wait=True: None),
     )
 
 

@@ -12,7 +12,7 @@ from app.api.dependencies import (
     get_service_runtime,
     verify_internal_auth,
 )
-from app.events.consumer import dispatch_domain_event
+from app.events.consumer import safe_dispatch_domain_event
 from app.runtime import ServiceRuntime
 from app.schemas.contracts import (
     AiIndexSyncEventDto,
@@ -228,8 +228,11 @@ def intake_form_draft(
 
 
 @router.post("/events/index-sync", status_code=status.HTTP_202_ACCEPTED)
-def ingest_domain_event(event: AiIndexSyncEventDto) -> None:
-    dispatch_domain_event(event)
+def ingest_domain_event(
+    event: AiIndexSyncEventDto,
+    runtime: Annotated[ServiceRuntime, Depends(get_service_runtime)],
+) -> None:
+    runtime.event_dispatch_executor.submit(safe_dispatch_domain_event, event)
 
 
 @router.post("/stories/estimate-points", response_model=AiExecuteResponse[StoryPointEstimateResultDto])

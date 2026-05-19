@@ -384,11 +384,50 @@ class WorkflowService:
         provider_registry: ProviderRegistry,
         prompt_registry: PromptRegistry,
         retrieval_service: RetrievalService,
+        session_factory: Callable[[], Session] | None = None,
     ) -> None:
         self.internal_client = internal_client
         self.provider_registry = provider_registry
         self.prompt_registry = prompt_registry
         self.retrieval_service = retrieval_service
+        # Used to commit FAILED AIRun audit rows out-of-band so the request
+        # session rollback can't erase the failure trail. Optional so test
+        # constructions of WorkflowService stay lightweight.
+        self._session_factory = session_factory
+
+    def _persist_run_failure(
+        self,
+        *,
+        feature: str,
+        project_id: str | None,
+        actor_id: str | None,
+        provider: str,
+        model: str,
+        prompt_version: str,
+        error: BaseException,
+    ) -> None:
+        if self._session_factory is None:
+            return
+        try:
+            with self._session_factory() as audit_db:
+                audit_db.add(AIRun(
+                    feature=feature,
+                    project_id=project_id,
+                    actor_id=actor_id,
+                    status="FAILED",
+                    provider=provider,
+                    model=model,
+                    prompt_version=prompt_version,
+                    completed_at=datetime.now(UTC),
+                    error_message=str(error),
+                ))
+                audit_db.commit()
+        except Exception:
+            logger.exception(
+                "Failed to persist run failure audit feature=%s project_id=%s",
+                feature,
+                project_id,
+            )
 
     def execute_chat_respond(
         self,
@@ -476,6 +515,17 @@ class WorkflowService:
             run.completed_at = datetime.now(UTC)
             run.error_message = str(exc)
             db.flush()
+            # The outer request session rolls back on re-raise and erases the
+            # flushed FAILED row, so commit an audit copy in a fresh session.
+            self._persist_run_failure(
+                feature="chat-respond",
+                project_id=request.project_id,
+                actor_id=request.actor.user_id,
+                provider=resolved.provider_name,
+                model=resolved.model_name,
+                prompt_version="v1",
+                error=exc,
+            )
             duration_ms = round((perf_counter() - started_at) * 1000, 2)
             logger.exception(
                 "AI workflow failed feature=%s request_id=%s project_id=%s provider=%s model=%s duration_ms=%s",
@@ -1805,6 +1855,17 @@ class WorkflowService:
             run.completed_at = datetime.now(UTC)
             run.error_message = str(exc)
             db.flush()
+            # The outer request session rolls back on re-raise and erases the
+            # flushed FAILED row, so commit an audit copy in a fresh session.
+            self._persist_run_failure(
+                feature=plan.feature,
+                project_id=request.project_id,
+                actor_id=request.actor.user_id,
+                provider=resolved.provider_name,
+                model=resolved.model_name,
+                prompt_version=plan.prompt_version,
+                error=exc,
+            )
             duration_ms = round((perf_counter() - started_at) * 1000, 2)
             logger.exception(
                 "AI workflow failed feature=%s request_id=%s project_id=%s provider=%s model=%s duration_ms=%s",

@@ -75,3 +75,17 @@ def dispatch_domain_event(event: AiIndexSyncEventDto) -> None:
             request_id=request_id,
         )
         return
+
+
+def safe_dispatch_domain_event(event: AiIndexSyncEventDto) -> None:
+    """Background-safe wrapper: log and swallow so the executor doesn't drop failures silently."""
+    try:
+        dispatch_domain_event(event)
+    except Exception:
+        logger.exception(
+            "Background dispatch failed event_id=%s op=%s entity_type=%s entity_id=%s",
+            event.event_id,
+            event.op,
+            event.entity_type,
+            event.entity_id,
+        )
