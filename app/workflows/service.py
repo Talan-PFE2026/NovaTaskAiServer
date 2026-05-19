@@ -473,7 +473,11 @@ class WorkflowService:
             prompt_version="v1",
         )
         db.add(run)
-        db.flush()
+        # Commit STARTED so the DB connection is returned to the pool before
+        # the LLM call. The success / failure paths below open new short
+        # transactions on the same session.
+        db.commit()
+        run_id = run.id
         try:
             outcome = self._run_chat_workflow(
                 request=compact_request,
@@ -487,7 +491,7 @@ class WorkflowService:
             db.add(
                 AISuggestion(
                     id=suggestion_id,
-                    run_id=run.id,
+                    run_id=run_id,
                     feature="chat-respond",
                     project_id=request.project_id,
                     entity_type="PROJECT",
@@ -500,7 +504,7 @@ class WorkflowService:
             run.status = "READY"
             run.completed_at = datetime.now(UTC)
             run.prompt_version = prompt_version
-            db.flush()
+            db.commit()
             duration_ms = round((perf_counter() - started_at) * 1000, 2)
             logger.info(
                 "AI workflow completed feature=%s request_id=%s suggestion_id=%s provider=%s model=%s duration_ms=%s",
@@ -522,22 +526,15 @@ class WorkflowService:
                 result=generated,
             )
         except Exception as exc:
-            run.status = "FAILED"
-            run.completed_at = datetime.now(UTC)
-            run.error_message = str(exc)
-            db.flush()
-            # The outer request session rolls back on re-raise and erases the
-            # flushed FAILED row, so commit an audit copy in a fresh session.
-            self._persist_run_failure(
-                feature="chat-respond",
-                project_id=request.project_id,
-                actor_id=request.actor.user_id,
-                provider=resolved.provider_name,
-                model=resolved.model_name,
-                prompt_version=run.prompt_version,
-                error=exc,
-                request_id=request.request_id,
-            )
+            self._commit_run_failure(db, run_id, exc, fallback_audit={
+                "feature": "chat-respond",
+                "project_id": request.project_id,
+                "actor_id": request.actor.user_id,
+                "provider": resolved.provider_name,
+                "model": resolved.model_name,
+                "prompt_version": run.prompt_version if run.prompt_version else "v1",
+                "request_id": request.request_id,
+            })
             duration_ms = round((perf_counter() - started_at) * 1000, 2)
             logger.exception(
                 "AI workflow failed feature=%s request_id=%s project_id=%s provider=%s model=%s duration_ms=%s",
@@ -1808,7 +1805,12 @@ class WorkflowService:
             prompt_version=plan.prompt_version,
         )
         db.add(run)
-        db.flush()
+        # Commit the STARTED row so the DB connection is released back to the
+        # pool before the (potentially minute-long) LLM call. Holding a
+        # connection through the provider call is what makes the pool
+        # bottleneck under concurrent load.
+        db.commit()
+        run_id = run.id
         try:
             system_prompt, user_prompt, prompt_version = self.prompt_registry.render(
                 plan.prompt_feature,
@@ -1828,7 +1830,7 @@ class WorkflowService:
             db.add(
                 AISuggestion(
                     id=suggestion_id,
-                    run_id=run.id,
+                    run_id=run_id,
                     feature=plan.feature,
                     project_id=request.project_id,
                     entity_type=plan.entity_type,
@@ -1841,7 +1843,7 @@ class WorkflowService:
             run.status = "READY"
             run.completed_at = datetime.now(UTC)
             run.prompt_version = prompt_version
-            db.flush()
+            db.commit()
             duration_ms = round((perf_counter() - started_at) * 1000, 2)
             logger.info(
                 "AI workflow completed feature=%s request_id=%s suggestion_id=%s provider=%s model=%s duration_ms=%s",
@@ -1863,22 +1865,15 @@ class WorkflowService:
                 result=generated,
             )
         except Exception as exc:
-            run.status = "FAILED"
-            run.completed_at = datetime.now(UTC)
-            run.error_message = str(exc)
-            db.flush()
-            # The outer request session rolls back on re-raise and erases the
-            # flushed FAILED row, so commit an audit copy in a fresh session.
-            self._persist_run_failure(
-                feature=plan.feature,
-                project_id=request.project_id,
-                actor_id=request.actor.user_id,
-                provider=resolved.provider_name,
-                model=resolved.model_name,
-                prompt_version=plan.prompt_version,
-                error=exc,
-                request_id=request.request_id,
-            )
+            self._commit_run_failure(db, run_id, exc, fallback_audit={
+                "feature": plan.feature,
+                "project_id": request.project_id,
+                "actor_id": request.actor.user_id,
+                "provider": resolved.provider_name,
+                "model": resolved.model_name,
+                "prompt_version": plan.prompt_version,
+                "request_id": request.request_id,
+            })
             duration_ms = round((perf_counter() - started_at) * 1000, 2)
             logger.exception(
                 "AI workflow failed feature=%s request_id=%s project_id=%s provider=%s model=%s duration_ms=%s",
@@ -1890,6 +1885,33 @@ class WorkflowService:
                 duration_ms,
             )
             raise
+
+    def _commit_run_failure(
+        self,
+        db: Session,
+        run_id: str,
+        error: BaseException,
+        *,
+        fallback_audit: dict[str, Any],
+    ) -> None:
+        """Mark a previously-STARTED run as FAILED in-session. If that commit
+        fails (e.g., DB error left the session in an unusable state), fall
+        back to inserting an audit row via a fresh session."""
+        try:
+            db.rollback()
+            latest = db.get(AIRun, run_id)
+            if latest is None:
+                raise RuntimeError(f"AIRun {run_id} not found when recording failure")
+            latest.status = "FAILED"
+            latest.completed_at = datetime.now(UTC)
+            latest.error_message = str(error)[: self._MAX_RUN_ERROR_MESSAGE_CHARS]
+            db.commit()
+        except Exception:
+            logger.exception(
+                "In-session failure commit failed; falling back to fresh-session audit run_id=%s",
+                run_id,
+            )
+            self._persist_run_failure(error=error, **fallback_audit)
 
     def _generate_structured_with_fallbacks(
         self,

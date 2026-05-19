@@ -77,6 +77,15 @@ class Settings(BaseSettings):
     validate_provider_models_on_startup: bool = Field(default=False, alias="VALIDATE_PROVIDER_MODELS_ON_STARTUP")
     feature_chat_providers_json: str | None = Field(default=None, alias="FEATURE_CHAT_PROVIDERS_JSON")
 
+    # Connection pool sized for the AI service's request profile: short
+    # AIRun/AISuggestion writes and bursty embedding/search queries.
+    # Defaults are higher than SQLAlchemy's 5+10 because the Starlette
+    # threadpool can drive 40 concurrent sync requests at once.
+    db_pool_size: int = Field(default=20, alias="DB_POOL_SIZE")
+    db_max_overflow: int = Field(default=20, alias="DB_MAX_OVERFLOW")
+    db_pool_recycle_seconds: int = Field(default=1800, alias="DB_POOL_RECYCLE_SECONDS")
+    db_pool_timeout_seconds: int = Field(default=10, alias="DB_POOL_TIMEOUT_SECONDS")
+
     @model_validator(mode="after")
     def apply_local_connection_defaults(self) -> "Settings":
         if not self.database_url:
