@@ -286,40 +286,6 @@ def test_search_builds_execute_request_from_query_actor_and_request_id(
     assert db is not None
 
 
-def test_comment_summary_with_path_merges_issue_id_into_payload(
-    runtime: tuple[SimpleNamespace, RecordingWorkflowService],
-) -> None:
-    _, workflow_service = runtime
-    db_session = object()
-    request = AiExecuteRequest[IssueSummaryRequest](
-        request_id="req-comment-1",
-        feature="comment-summary",
-        project_id="project-22",
-        actor=AiActorDto(user_id="user-2", email="reviewer@example.com"),
-        payload=IssueSummaryRequest(issue_id="body-issue-1", include_attachments=True),
-    )
-
-    with _client(db_session=db_session) as client:
-        response = client.post(
-            "/v1/issues/path-issue-99/comment-summary",
-            headers=_internal_headers(),
-            json=request.model_dump(by_alias=True, exclude_none=True),
-        )
-
-    assert response.status_code == 200
-    body = response.json()
-    assert body["result"]["issueId"] == "path-issue-99"
-    assert body["result"]["headline"] == "Comment thread summary"
-
-    assert len(workflow_service.comment_summary_calls) == 1
-    db, merged_request, issue_id = workflow_service.comment_summary_calls[0]
-    assert db is db_session
-    assert issue_id == "path-issue-99"
-    assert merged_request.payload.issue_id == "path-issue-99"
-    assert merged_request.payload.include_attachments is True
-    assert merged_request.request_id == "req-comment-1"
-
-
 def test_events_index_sync_returns_accepted_and_dispatches_event(
     runtime: tuple[SimpleNamespace, RecordingWorkflowService],
     monkeypatch: pytest.MonkeyPatch,

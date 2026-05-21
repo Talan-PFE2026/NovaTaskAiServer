@@ -105,46 +105,6 @@ def comment_summary(
     return runtime.workflow_service.execute_comment_summary(db, request, issue_id)
 
 
-@router.post("/issues/summary", response_model=AiExecuteResponse[CommentSummaryDto], include_in_schema=False)
-def issue_summary(
-    request: AiExecuteRequest[IssueSummaryRequest],
-    db: Annotated[Session, Depends(get_db_session)],
-    runtime: Annotated[ServiceRuntime, Depends(get_service_runtime)],
-) -> AiExecuteResponse[CommentSummaryDto]:
-    issue_id = _required_payload_id(request.payload.issue_id, "issueId")
-    return runtime.workflow_service.execute_comment_summary(db, request, issue_id)
-
-
-@router.post(
-    "/issues/{issue_id}/comment-summary",
-    response_model=AiExecuteResponse[CommentSummaryDto],
-    include_in_schema=False,
-)
-def comment_summary_with_path(
-    issue_id: str,
-    request: AiExecuteRequest[IssueSummaryRequest],
-    db: Annotated[Session, Depends(get_db_session)],
-    runtime: Annotated[ServiceRuntime, Depends(get_service_runtime)],
-) -> AiExecuteResponse[CommentSummaryDto]:
-    merged_request = request.model_copy(update={"payload": request.payload.model_copy(update={"issue_id": issue_id})})
-    return runtime.workflow_service.execute_comment_summary(db, merged_request, issue_id)
-
-
-@router.post(
-    "/issues/{issue_id}/summary",
-    response_model=AiExecuteResponse[CommentSummaryDto],
-    include_in_schema=False,
-)
-def issue_summary_with_path(
-    issue_id: str,
-    request: AiExecuteRequest[IssueSummaryRequest],
-    db: Annotated[Session, Depends(get_db_session)],
-    runtime: Annotated[ServiceRuntime, Depends(get_service_runtime)],
-) -> AiExecuteResponse[CommentSummaryDto]:
-    merged_request = request.model_copy(update={"payload": request.payload.model_copy(update={"issue_id": issue_id})})
-    return runtime.workflow_service.execute_comment_summary(db, merged_request, issue_id)
-
-
 @router.get("/search", response_model=AiExecuteResponse[SemanticSearchDto])
 def semantic_search(
     project_id: Annotated[str, Query(alias="projectId")],

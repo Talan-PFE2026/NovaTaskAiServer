@@ -44,8 +44,6 @@ from app.schemas.contracts import (
     DeveloperOverloadExplainRequest,
     DeveloperOverloadExplanationDto,
     EpicLiteDto,
-    DraftIssueRequest,
-    DraftProjectRequest,
     EstimateSignals,
     EstimateSimilarIssue,
     EstimatePointsRequest,
@@ -57,7 +55,6 @@ from app.schemas.contracts import (
     IntakeFormDraftRequest,
     IntakeTriageDto,
     IntakeTriageRequest,
-    IssueDraftDto,
     IssueEstimate,
     IssueSummaryDto,
     IssueSummaryRequest,
@@ -71,12 +68,6 @@ from app.schemas.contracts import (
     SprintBriefDto,
     SprintCadenceDto,
     TeammatePointerDto,
-    ProjectCopilotChatRequest,
-    ProjectCopilotAttachmentDto,
-    ProjectCopilotConversationTurnDto,
-    ProjectCopilotReferencedFileDto,
-    ProjectCopilotResponseDto,
-    ProjectDraftDto,
     SearchQueryRequest,
     SemanticSearchDto,
     SprintLiteDto,
@@ -84,8 +75,6 @@ from app.schemas.contracts import (
     SprintReportRequest,
     SprintOverloadExplainRequest,
     SprintOverloadExplanationDto,
-    SprintSummaryDto,
-    SprintSummaryRequest,
     StoryPointEstimateRequest,
     StoryPointEstimateResultDto,
     ScopeCandidate,
@@ -548,25 +537,6 @@ class WorkflowService:
             )
             raise
 
-    def execute_project_draft(
-        self,
-        db: Session,
-        request: AiExecuteRequest[DraftProjectRequest],
-    ) -> AiExecuteResponse[ProjectDraftDto]:
-        return self._execute_structured(
-            db,
-            request,
-            response_model=ProjectDraftDto,
-            plan=FeaturePlan(
-                feature="project-draft",
-                prompt_feature="draft_project",
-                prompt_version="v1",
-                model_tier="fast",
-                entity_type="PROJECT_DRAFT",
-            ),
-            prompt_context={"project_context": None},
-        )
-
     def execute_plan_generate(
         self,
         db: Session,
@@ -683,71 +653,6 @@ class WorkflowService:
             entity_type="PROJECT",
             entity_id=project_id,
             warnings=outcome.result.warnings,
-        )
-
-    def execute_project_copilot(
-        self,
-        db: Session,
-        request: AiExecuteRequest[ProjectCopilotChatRequest],
-    ) -> AiExecuteResponse[ProjectCopilotResponseDto]:
-        project_id = self._require_project_id(request)
-        project_snapshot = self.internal_client.get_project_snapshot(project_id, request.request_id)
-        compact_payload = self._compact_project_copilot_payload(request.payload)
-        compact_request = request.model_copy(update={"payload": compact_payload})
-        referenced_files = [
-            ProjectCopilotReferencedFileDto(
-                name=attachment.name,
-                mime_type=attachment.mime_type,
-                extraction_status=attachment.extraction_status,
-            )
-            for attachment in request.payload.attachments
-        ]
-        attachment_warnings = [
-            f"{attachment.name} was attached as metadata only, so the copilot could not read its full contents."
-            for attachment in request.payload.attachments
-            if attachment.extraction_status != "TEXT_EXTRACTED"
-        ]
-        return self._execute_structured(
-            db,
-            compact_request,
-            response_model=ProjectCopilotResponseDto,
-            plan=FeaturePlan(
-                feature="project-copilot",
-                prompt_feature="project_copilot",
-                prompt_version="v1",
-                model_tier="reasoning",
-                entity_type="PROJECT",
-            ),
-            prompt_context={"project_context": project_snapshot.as_dict()},
-            entity_id=project_id,
-            result_transform=lambda model: model.model_copy(
-                update={
-                    "mode": compact_payload.mode,
-                    "referenced_files": referenced_files,
-                    "warnings": [*model.warnings, *attachment_warnings],
-                },
-            ),
-        )
-
-    def execute_issue_draft(
-        self,
-        db: Session,
-        request: AiExecuteRequest[DraftIssueRequest],
-    ) -> AiExecuteResponse[IssueDraftDto]:
-        project_id = self._require_project_id(request)
-        project_snapshot = self.internal_client.get_project_snapshot(project_id, request.request_id)
-        return self._execute_structured(
-            db,
-            request,
-            response_model=IssueDraftDto,
-            plan=FeaturePlan(
-                feature="issue-draft",
-                prompt_feature="draft_issue",
-                prompt_version="v1",
-                model_tier="fast",
-                entity_type="ISSUE_DRAFT",
-            ),
-            prompt_context={"project_context": project_snapshot.as_dict()},
         )
 
     def execute_estimate_story_points(
@@ -1034,40 +939,30 @@ class WorkflowService:
                 deterministic_warnings=payload.deterministic_warnings,
             )
 
-        try:
-            return self._execute_structured(
-                db,
-                request,
-                response_model=SuggestSprintScopeResultDto,
-                plan=FeaturePlan(
-                    feature="suggest-sprint-scope",
-                    prompt_feature="suggest_sprint_scope",
-                    prompt_version="v1",
-                    model_tier="reasoning",
-                    fallback_model_tiers=("fast",),
-                    entity_type="SPRINT",
-                    max_output_tokens=1_500,
-                ),
-                prompt_context={
-                    "sprint_goal": payload.sprint_goal,
-                    "capacity_target": payload.capacity_target,
-                    "current_points": payload.current_points,
-                    "velocity_history": payload.velocity_history,
-                    "candidates": normalized_candidates,
-                    "deterministic_warnings": payload.deterministic_warnings,
-                },
-                entity_id=payload.sprint_id,
-                result_transform=transform,
-            )
-        except ServiceError as exc:
-            if not exc.retryable and exc.status_code not in {502, 503, 504}:
-                raise
-            logger.warning(
-                "Sprint scope AI provider failed; returning deterministic priority shortlist request_id=%s detail=%s",
-                request.request_id,
-                exc.detail,
-            )
-            return self._scope_deterministic_fallback(db, request, normalized_candidates, exc)
+        return self._execute_structured(
+            db,
+            request,
+            response_model=SuggestSprintScopeResultDto,
+            plan=FeaturePlan(
+                feature="suggest-sprint-scope",
+                prompt_feature="suggest_sprint_scope",
+                prompt_version="v1",
+                model_tier="reasoning",
+                fallback_model_tiers=("fast",),
+                entity_type="SPRINT",
+                max_output_tokens=1_500,
+            ),
+            prompt_context={
+                "sprint_goal": payload.sprint_goal,
+                "capacity_target": payload.capacity_target,
+                "current_points": payload.current_points,
+                "velocity_history": payload.velocity_history,
+                "candidates": normalized_candidates,
+                "deterministic_warnings": payload.deterministic_warnings,
+            },
+            entity_id=payload.sprint_id,
+            result_transform=transform,
+        )
 
     def _shape_scope_result(
         self,
@@ -1147,80 +1042,6 @@ class WorkflowService:
             warnings=warnings,
         )
 
-    def _scope_deterministic_fallback(
-        self,
-        db: Session,
-        request: AiExecuteRequest[SuggestSprintScopeRequest],
-        normalized_candidates: list[dict[str, Any]],
-        error: ServiceError,
-    ) -> AiExecuteResponse[SuggestSprintScopeResultDto]:
-        payload = request.payload
-        remaining = payload.capacity_target - payload.current_points
-        ordered = sorted(
-            normalized_candidates,
-            key=lambda c: self._PRIORITY_ORDER.get(c.get("priority", "LOW"), 3),
-        )
-        selected: list[ScopeCandidate] = []
-        total_added = 0
-        for c in ordered:
-            raw_points = c.get("story_points")
-            already_estimated = raw_points is not None
-            effective_points = c.get("effective_points")
-            if effective_points is None:
-                effective_points = raw_points if already_estimated else self._DEFAULT_POINTS
-            if total_added + effective_points > remaining:
-                continue
-            remaining_before = remaining - total_added
-            total_added += effective_points
-            remaining_after = remaining - total_added
-            deterministic_signals = list(c.get("deterministic_signals") or [])
-            fit_signal = f"Fits {effective_points} of {remaining_before} pts remaining"
-            if fit_signal not in deterministic_signals:
-                deterministic_signals.insert(0, fit_signal)
-            priority = c.get("priority", "MEDIUM")
-            selected.append(ScopeCandidate(
-                issue_id=c.get("id") or "",
-                title=c.get("title") or None,
-                story_points=effective_points,
-                rank=len(selected) + 1,
-                reasoning=self._PRIORITY_LABELS.get(priority, priority),
-                already_estimated=already_estimated,
-                deterministic_signals=deterministic_signals,
-                fit={
-                    "remainingBefore": remaining_before,
-                    "pointsAdded": effective_points,
-                    "remainingAfter": remaining_after,
-                },
-                blocked_by=list(c.get("blocked_by") or []),
-                unblocks=list(c.get("unblocks") or []),
-                selection_source="DETERMINISTIC_FALLBACK",
-            ))
-
-        warnings = [
-            *payload.deterministic_warnings,
-            "The online AI provider did not answer in time, so NovaTask returned a deterministic priority-ordered shortlist.",
-            error.detail,
-        ]
-        unestimated = sum(1 for c in selected if not c.already_estimated)
-        if unestimated:
-            warnings.append(f"{unestimated} issue(s) lack estimates; assumed {self._DEFAULT_POINTS} pts each.")
-        if not selected:
-            warnings.append("No candidates fit within remaining capacity.")
-
-        headline = (
-            f"Suggested {len(selected)} issue(s) totalling ~{total_added} pts"
-            if selected
-            else "No scope suggestions"
-        )
-        return self._scope_fallback_response(
-            db,
-            request,
-            selected=selected,
-            projected_points=payload.current_points + total_added,
-            warnings=warnings,
-            headline=headline,
-        )
-
     def _scope_fallback_response(
         self,
         db: Session,
@@ -1288,67 +1109,26 @@ class WorkflowService:
         members = self.internal_client.get_project_members(project_id, request.request_id)
         issue_profile = self._assignment_issue_profile(issue.title, issue.description, issue.labels)
         ranked = self._rank_assignment_candidates(issue_profile, members.members)
-        try:
-            return self._execute_structured(
-                db,
-                request,
-                response_model=AssignmentSuggestionResultDto,
-                plan=FeaturePlan(
-                    feature="assignment-suggest",
-                    prompt_feature="assignment",
-                    prompt_version="v1",
-                    model_tier="reasoning",
-                    fallback_model_tiers=("fast",),
-                    entity_type="ISSUE",
-                    max_output_tokens=1_000,
-                    provider_timeout_seconds=ASSIGNMENT_PROVIDER_TIMEOUT_SECONDS,
-                ),
-                prompt_context={
-                    "issue_context": self._compact_assignment_issue_context(issue, issue_profile),
-                    "candidate_suggestions": [candidate.as_dict() for candidate in ranked],
-                },
-                entity_id=request.payload.issue_id,
-                result_transform=lambda model: model.model_copy(update={"issue_id": request.payload.issue_id}),
-            )
-        except ServiceError as exc:
-            if not exc.retryable and exc.status_code not in {502, 503, 504}:
-                raise
-            logger.warning(
-                "Assignment AI provider failed; returning deterministic shortlist feature=%s request_id=%s detail=%s",
-                "assignment-suggest",
-                request.request_id,
-                exc.detail,
-            )
-            return self._assignment_fallback_response(db, request, issue, ranked, exc)
-
-    def execute_sprint_summary(
-        self,
-        db: Session,
-        request: AiExecuteRequest[SprintSummaryRequest],
-        sprint_id: str,
-    ) -> AiExecuteResponse[SprintSummaryDto]:
-        project_id = self._require_project_id(request)
-        sprint_context = self.internal_client.get_sprint_context(
-            project_id,
-            sprint_id,
-            request.request_id,
-        )
         return self._execute_structured(
             db,
             request,
-            response_model=SprintSummaryDto,
+            response_model=AssignmentSuggestionResultDto,
             plan=FeaturePlan(
-                feature="sprint-summary",
-                prompt_feature="sprint_summary",
+                feature="assignment-suggest",
+                prompt_feature="assignment",
                 prompt_version="v1",
                 model_tier="reasoning",
-                entity_type="SPRINT",
+                fallback_model_tiers=("fast",),
+                entity_type="ISSUE",
+                max_output_tokens=1_000,
+                provider_timeout_seconds=ASSIGNMENT_PROVIDER_TIMEOUT_SECONDS,
             ),
-            prompt_context={"sprint_context": sprint_context.as_dict()},
-            entity_id=sprint_id,
-            result_transform=lambda model: model.model_copy(
-                update={"sprint_id": sprint_id, "audience": request.payload.audience},
-            ),
+            prompt_context={
+                "issue_context": self._compact_assignment_issue_context(issue, issue_profile),
+                "candidate_suggestions": [candidate.as_dict() for candidate in ranked],
+            },
+            entity_id=request.payload.issue_id,
+            result_transform=lambda model: model.model_copy(update={"issue_id": request.payload.issue_id}),
         )
 
     def execute_sprint_report(
@@ -1723,14 +1503,6 @@ class WorkflowService:
             result_transform=lambda model: model.model_copy(update={"issue_id": issue_id}),
         )
 
-    def execute_discussion_summary(
-        self,
-        db: Session,
-        request: AiExecuteRequest[IssueSummaryRequest],
-        issue_id: str,
-    ) -> AiExecuteResponse[CommentSummaryDto]:
-        return self.execute_comment_summary(db, request, issue_id)
-
     def execute_semantic_search(
         self,
         db: Session,
@@ -2036,33 +1808,23 @@ class WorkflowService:
             "v1",
             self._build_prompt_render_context(request, compact_context),
         )
-        try:
-            intent, _ = self._generate_structured_with_fallbacks(
-                request=request,
-                response_model=ChatIntentDto,
-                plan=FeaturePlan(
-                    feature="chat-respond",
-                    prompt_feature="chat_intent",
-                    prompt_version="v1",
-                    model_tier="fast",
-                    entity_type="PROJECT",
-                    fallback_model_tiers=("reasoning",),
-                    max_output_tokens=128,
-                    provider_timeout_seconds=self.provider_registry.settings.chat_respond_provider_timeout_seconds,
-                ),
-                system_prompt=system_prompt,
-                user_prompt=user_prompt,
-            )
-            return intent
-        except ServiceError as exc:
-            if self._should_surface_provider_failure(exc):
-                raise
-            logger.warning(
-                "Chat intent classification failed; defaulting to ANSWER request_id=%s detail=%s",
-                request.request_id,
-                exc.detail,
-            )
-            return ChatIntentDto(intent="ANSWER")
+        intent, _ = self._generate_structured_with_fallbacks(
+            request=request,
+            response_model=ChatIntentDto,
+            plan=FeaturePlan(
+                feature="chat-respond",
+                prompt_feature="chat_intent",
+                prompt_version="v1",
+                model_tier="fast",
+                entity_type="PROJECT",
+                fallback_model_tiers=("reasoning",),
+                max_output_tokens=128,
+                provider_timeout_seconds=self.provider_registry.settings.chat_respond_provider_timeout_seconds,
+            ),
+            system_prompt=system_prompt,
+            user_prompt=user_prompt,
+        )
+        return intent
 
     def _run_chat_workflow(
         self,
@@ -2107,33 +1869,11 @@ class WorkflowService:
                 prompt_version=prompt_version,
             )
 
-        try:
-            outcome = self._generate_proposal_for_intent(
-                request=request,
-                planner_context=planner_context,
-                intent=intent,
-            )
-        except ServiceError as exc:
-            if self._should_surface_provider_failure(exc):
-                raise
-            logger.warning(
-                "Chat proposal generation failed; falling back to ANSWER request_id=%s intent=%s detail=%s",
-                request.request_id,
-                intent.intent,
-                exc.detail,
-            )
-            reply, resolved = self._generate_answer(request=request, planner_context=planner_context)
-            return ChatWorkflowOutcome(
-                result=ChatRespondDto(
-                    intent="ANSWER",
-                    reply=reply,
-                    follow_up_questions=[],
-                    proposal=None,
-                    warnings=["The AI had trouble generating a complete proposal and fell back to a conversational answer. You may want to retry."],
-                ),
-                resolved=resolved,
-                prompt_version=prompt_version,
-            )
+        outcome = self._generate_proposal_for_intent(
+            request=request,
+            planner_context=planner_context,
+            intent=intent,
+        )
         merged = self._merge_proposal_draft(
             current_draft=request.payload.current_draft,
             partial_draft=outcome.draft,
@@ -2187,56 +1927,42 @@ class WorkflowService:
             "v1",
             self._build_prompt_render_context(request, compact_context),
         )
-        try:
-            reply_obj, resolved = self._generate_structured_with_fallbacks(
-                request=request,
-                response_model=_ChatAnswerDto,
-                plan=FeaturePlan(
-                    feature="chat-respond",
-                    prompt_feature="chat_answer",
-                    prompt_version="v1",
-                    model_tier="reasoning",
-                    entity_type="PROJECT",
-                    fallback_model_tiers=("fast",),
-                    max_output_tokens=512,
-                    provider_timeout_seconds=self.provider_registry.settings.chat_respond_provider_timeout_seconds,
-                ),
-                system_prompt=system_prompt,
-                user_prompt=user_prompt,
-            )
-            return reply_obj.reply, resolved
-        except ServiceError as exc:
-            if self._should_surface_provider_failure(exc):
-                raise
-            resolved = self.provider_registry.resolve_chat_model("chat-respond", "fast")
-            return "I couldn't look that up right now. Try rephrasing or ask something more specific about the project.", resolved
+        reply_obj, resolved = self._generate_structured_with_fallbacks(
+            request=request,
+            response_model=_ChatAnswerDto,
+            plan=FeaturePlan(
+                feature="chat-respond",
+                prompt_feature="chat_answer",
+                prompt_version="v1",
+                model_tier="reasoning",
+                entity_type="PROJECT",
+                fallback_model_tiers=("fast",),
+                max_output_tokens=512,
+                provider_timeout_seconds=self.provider_registry.settings.chat_respond_provider_timeout_seconds,
+            ),
+            system_prompt=system_prompt,
+            user_prompt=user_prompt,
+        )
+        return reply_obj.reply, resolved
 
     def _generate_sprint_proposal(
         self,
         request: AiExecuteRequest[ChatRespondRequest],
         planner_context: AiPlannerContextDto,
     ) -> ProposalOutcome:
-        warnings: list[str] = []
-        try:
-            sprint, resolved, _ = self._generate_chat_stage(
-                request=request,
-                prompt_feature="chat_generate_sprint",
-                response_model=BacklogPlanSprintDraftDto,
-                context={
-                    "message": request.payload.message,
-                    "conversation": [turn.as_dict() for turn in request.payload.conversation],
-                    "current_draft": request.payload.current_draft.as_dict() if request.payload.current_draft else None,
-                    "planner_context": planner_context.as_dict(),
-                    "active_sprint": planner_context.active_sprint.as_dict() if planner_context.active_sprint else None,
-                },
-                max_output_tokens=256,
-            )
-        except ServiceError as exc:
-            if self._should_surface_provider_failure(exc):
-                raise
-            resolved = self.provider_registry.resolve_chat_model("chat-respond", "fast")
-            sprint = self._fallback_sprint_draft(request.payload.message, planner_context, request.payload.current_draft)
-            warnings.append("The AI had trouble generating the sprint and used a simplified fallback. Review it carefully.")
+        sprint, resolved, _ = self._generate_chat_stage(
+            request=request,
+            prompt_feature="chat_generate_sprint",
+            response_model=BacklogPlanSprintDraftDto,
+            context={
+                "message": request.payload.message,
+                "conversation": [turn.as_dict() for turn in request.payload.conversation],
+                "current_draft": request.payload.current_draft.as_dict() if request.payload.current_draft else None,
+                "planner_context": planner_context.as_dict(),
+                "active_sprint": planner_context.active_sprint.as_dict() if planner_context.active_sprint else None,
+            },
+            max_output_tokens=256,
+        )
         return ProposalOutcome(
             draft=BacklogPlanDraftDto(
                 summary=self._partial_summary(request, planner_context, "Sprint draft"),
@@ -2245,7 +1971,7 @@ class WorkflowService:
                 backlog_items=[],
             ),
             resolved=resolved,
-            warnings=warnings,
+            warnings=[],
         )
 
     def _generate_epic_proposal(
@@ -2253,28 +1979,18 @@ class WorkflowService:
         request: AiExecuteRequest[ChatRespondRequest],
         planner_context: AiPlannerContextDto,
     ) -> ProposalOutcome:
-        warnings: list[str] = []
-        used_fallback = False
-        try:
-            epic, resolved, _ = self._generate_chat_stage(
-                request=request,
-                prompt_feature="chat_generate_epic",
-                response_model=BacklogPlanEpicDraftDto,
-                context={
-                    "message": request.payload.message,
-                    "conversation": [turn.as_dict() for turn in request.payload.conversation],
-                    "current_draft": request.payload.current_draft.as_dict() if request.payload.current_draft else None,
-                    "planner_context": planner_context.as_dict(),
-                },
-                max_output_tokens=1500,
-            )
-        except ServiceError as exc:
-            if self._should_surface_provider_failure(exc):
-                raise
-            resolved = self.provider_registry.resolve_chat_model("chat-respond", "fast")
-            epic = self._fallback_epic_draft(request.payload.message, planner_context, request.payload.current_draft)
-            used_fallback = True
-            warnings.append("The AI had trouble generating the epic and used a simplified fallback. Review it carefully.")
+        epic, resolved, _ = self._generate_chat_stage(
+            request=request,
+            prompt_feature="chat_generate_epic",
+            response_model=BacklogPlanEpicDraftDto,
+            context={
+                "message": request.payload.message,
+                "conversation": [turn.as_dict() for turn in request.payload.conversation],
+                "current_draft": request.payload.current_draft.as_dict() if request.payload.current_draft else None,
+                "planner_context": planner_context.as_dict(),
+            },
+            max_output_tokens=1500,
+        )
 
         # Auto-expand: if the user asked for tasks but the epic came back empty,
         # run a follow-up expand call (same strategy as CREATE_FULL_PLAN).
@@ -2283,27 +1999,20 @@ class WorkflowService:
                 "Epic proposal returned 0 issues but user asked for tasks; running auto-expand request_id=%s",
                 request.request_id,
             )
-            try:
-                expanded, resolved, _ = self._generate_chat_stage(
-                    request=request,
-                    prompt_feature="chat_expand_epic",
-                    response_model=BacklogPlanEpicDraftDto,
-                    context={
-                        "message": request.payload.message,
-                        "current_draft": request.payload.current_draft.as_dict() if request.payload.current_draft else None,
-                        "planner_context": planner_context.as_dict(),
-                        "epic_seed": epic.as_dict(),
-                        "current_epic": None,
-                    },
-                    max_output_tokens=1500,
-                )
-                epic = expanded
-            except ServiceError as exc:
-                if self._should_surface_provider_failure(exc):
-                    raise
-                epic = epic.model_copy(update={"issues": self._fallback_task_list(request.payload.message, epic)})
-                if not used_fallback:
-                    warnings.append("The AI could not fully expand the epic's tasks and used simplified placeholders.")
+            expanded, resolved, _ = self._generate_chat_stage(
+                request=request,
+                prompt_feature="chat_expand_epic",
+                response_model=BacklogPlanEpicDraftDto,
+                context={
+                    "message": request.payload.message,
+                    "current_draft": request.payload.current_draft.as_dict() if request.payload.current_draft else None,
+                    "planner_context": planner_context.as_dict(),
+                    "epic_seed": epic.as_dict(),
+                    "current_epic": None,
+                },
+                max_output_tokens=1500,
+            )
+            epic = expanded
 
         return ProposalOutcome(
             draft=BacklogPlanDraftDto(
@@ -2313,7 +2022,7 @@ class WorkflowService:
                 backlog_items=[],
             ),
             resolved=resolved,
-            warnings=warnings,
+            warnings=[],
         )
 
     def _generate_task_proposal(
@@ -2321,28 +2030,20 @@ class WorkflowService:
         request: AiExecuteRequest[ChatRespondRequest],
         planner_context: AiPlannerContextDto,
     ) -> ProposalOutcome:
-        warnings: list[str] = []
         target_epic = self._find_target_epic(request.payload.message, request.payload.current_draft, planner_context)
-        try:
-            issues, resolved, _ = self._generate_chat_stage(
-                request=request,
-                prompt_feature="chat_generate_task",
-                response_model=BacklogPlanIssueListDto,
-                context={
-                    "message": request.payload.message,
-                    "conversation": [turn.as_dict() for turn in request.payload.conversation],
-                    "current_draft": request.payload.current_draft.as_dict() if request.payload.current_draft else None,
-                    "planner_context": planner_context.as_dict(),
-                    "target_epic": target_epic.as_dict() if target_epic else None,
-                },
-                max_output_tokens=1500,
-            )
-        except ServiceError as exc:
-            if self._should_surface_provider_failure(exc):
-                raise
-            resolved = self.provider_registry.resolve_chat_model("chat-respond", "fast")
-            issues = BacklogPlanIssueListDto(issues=self._fallback_task_list(request.payload.message, target_epic))
-            warnings.append("The AI had trouble generating tasks and used simplified placeholders. Review them carefully.")
+        issues, resolved, _ = self._generate_chat_stage(
+            request=request,
+            prompt_feature="chat_generate_task",
+            response_model=BacklogPlanIssueListDto,
+            context={
+                "message": request.payload.message,
+                "conversation": [turn.as_dict() for turn in request.payload.conversation],
+                "current_draft": request.payload.current_draft.as_dict() if request.payload.current_draft else None,
+                "planner_context": planner_context.as_dict(),
+                "target_epic": target_epic.as_dict() if target_epic else None,
+            },
+            max_output_tokens=1500,
+        )
         if target_epic:
             return ProposalOutcome(
                 draft=BacklogPlanDraftDto(
@@ -2352,7 +2053,7 @@ class WorkflowService:
                     backlog_items=[],
                 ),
                 resolved=resolved,
-                warnings=warnings,
+                warnings=[],
             )
         return ProposalOutcome(
             draft=BacklogPlanDraftDto(
@@ -2362,7 +2063,7 @@ class WorkflowService:
                 backlog_items=issues.issues,
             ),
             resolved=resolved,
-            warnings=warnings,
+            warnings=[],
         )
 
     def _generate_subtask_proposal(
@@ -2370,7 +2071,6 @@ class WorkflowService:
         request: AiExecuteRequest[ChatRespondRequest],
         planner_context: AiPlannerContextDto,
     ) -> ProposalOutcome:
-        warnings: list[str] = []
         target_issue, target_epic = self._find_target_issue(request.payload.message, request.payload.current_draft, planner_context)
         if target_issue is None:
             raise ServiceError(
@@ -2380,27 +2080,20 @@ class WorkflowService:
                 retryable=False,
                 service="chat-respond",
             )
-        try:
-            subtasks, resolved, _ = self._generate_chat_stage(
-                request=request,
-                prompt_feature="chat_generate_subtask",
-                response_model=BacklogPlanSubtaskListDto,
-                context={
-                    "message": request.payload.message,
-                    "conversation": [turn.as_dict() for turn in request.payload.conversation],
-                    "current_draft": request.payload.current_draft.as_dict() if request.payload.current_draft else None,
-                    "planner_context": planner_context.as_dict(),
-                    "parent_issue": target_issue.as_dict(),
-                    "parent_epic": target_epic.as_dict() if target_epic else None,
-                },
-                max_output_tokens=384,
-            )
-        except ServiceError as exc:
-            if self._should_surface_provider_failure(exc):
-                raise
-            resolved = self.provider_registry.resolve_chat_model("chat-respond", "fast")
-            subtasks = BacklogPlanSubtaskListDto(subtasks=self._fallback_subtask_list(target_issue))
-            warnings.append("The AI had trouble generating subtasks and used simplified placeholders.")
+        subtasks, resolved, _ = self._generate_chat_stage(
+            request=request,
+            prompt_feature="chat_generate_subtask",
+            response_model=BacklogPlanSubtaskListDto,
+            context={
+                "message": request.payload.message,
+                "conversation": [turn.as_dict() for turn in request.payload.conversation],
+                "current_draft": request.payload.current_draft.as_dict() if request.payload.current_draft else None,
+                "planner_context": planner_context.as_dict(),
+                "parent_issue": target_issue.as_dict(),
+                "parent_epic": target_epic.as_dict() if target_epic else None,
+            },
+            max_output_tokens=384,
+        )
         updated_issue = target_issue.model_copy(update={"subtasks": subtasks.subtasks})
         if target_epic:
             return ProposalOutcome(
@@ -2411,7 +2104,7 @@ class WorkflowService:
                     backlog_items=[],
                 ),
                 resolved=resolved,
-                warnings=warnings,
+                warnings=[],
             )
         return ProposalOutcome(
             draft=BacklogPlanDraftDto(
@@ -2421,7 +2114,7 @@ class WorkflowService:
                 backlog_items=[updated_issue],
             ),
             resolved=resolved,
-            warnings=warnings,
+            warnings=[],
         )
 
     def _generate_revision_proposal(
@@ -2429,7 +2122,6 @@ class WorkflowService:
         request: AiExecuteRequest[ChatRespondRequest],
         planner_context: AiPlannerContextDto,
     ) -> ProposalOutcome:
-        warnings: list[str] = []
         current_draft = request.payload.current_draft
         if current_draft is None:
             raise ServiceError(
@@ -2441,26 +2133,19 @@ class WorkflowService:
             )
         revision_scope = self._determine_revision_scope(request.payload.message, current_draft, planner_context)
         if revision_scope == "SPRINT" and current_draft.sprint is not None:
-            try:
-                sprint, resolved, _ = self._generate_chat_stage(
-                    request=request,
-                    prompt_feature="chat_revise_section",
-                    response_model=BacklogPlanSprintDraftDto,
-                    context={
-                        "section_type": "SPRINT",
-                        "message": request.payload.message,
-                        "current_section": current_draft.sprint.as_dict(),
-                        "current_draft": current_draft.as_dict(),
-                        "planner_context": planner_context.as_dict(),
-                    },
-                    max_output_tokens=256,
-                )
-            except ServiceError as exc:
-                if self._should_surface_provider_failure(exc):
-                    raise
-                resolved = self.provider_registry.resolve_chat_model("chat-respond", "fast")
-                sprint = self._fallback_sprint_draft(request.payload.message, planner_context, current_draft)
-                warnings.append("The AI had trouble revising the sprint and used a simplified fallback.")
+            sprint, resolved, _ = self._generate_chat_stage(
+                request=request,
+                prompt_feature="chat_revise_section",
+                response_model=BacklogPlanSprintDraftDto,
+                context={
+                    "section_type": "SPRINT",
+                    "message": request.payload.message,
+                    "current_section": current_draft.sprint.as_dict(),
+                    "current_draft": current_draft.as_dict(),
+                    "planner_context": planner_context.as_dict(),
+                },
+                max_output_tokens=256,
+            )
             return ProposalOutcome(
                 draft=BacklogPlanDraftDto(
                     summary=current_draft.summary,
@@ -2469,31 +2154,24 @@ class WorkflowService:
                     backlog_items=[],
                 ),
                 resolved=resolved,
-                warnings=warnings,
+                warnings=[],
             )
         if revision_scope == "EPIC":
             target_epic = self._find_target_epic(request.payload.message, current_draft, planner_context)
             if target_epic is not None:
-                try:
-                    epic, resolved, _ = self._generate_chat_stage(
-                        request=request,
-                        prompt_feature="chat_revise_section",
-                        response_model=BacklogPlanEpicDraftDto,
-                        context={
-                            "section_type": "EPIC",
-                            "message": request.payload.message,
-                            "current_section": target_epic.as_dict(),
-                            "current_draft": current_draft.as_dict(),
-                            "planner_context": planner_context.as_dict(),
-                        },
-                        max_output_tokens=1500,
-                    )
-                except ServiceError as exc:
-                    if self._should_surface_provider_failure(exc):
-                        raise
-                    resolved = self.provider_registry.resolve_chat_model("chat-respond", "fast")
-                    epic = self._fallback_epic_draft(request.payload.message, planner_context, current_draft)
-                    warnings.append("The AI had trouble revising the epic and used a simplified fallback.")
+                epic, resolved, _ = self._generate_chat_stage(
+                    request=request,
+                    prompt_feature="chat_revise_section",
+                    response_model=BacklogPlanEpicDraftDto,
+                    context={
+                        "section_type": "EPIC",
+                        "message": request.payload.message,
+                        "current_section": target_epic.as_dict(),
+                        "current_draft": current_draft.as_dict(),
+                        "planner_context": planner_context.as_dict(),
+                    },
+                    max_output_tokens=1500,
+                )
                 return ProposalOutcome(
                     draft=BacklogPlanDraftDto(
                         summary=current_draft.summary,
@@ -2502,54 +2180,40 @@ class WorkflowService:
                         backlog_items=[],
                     ),
                     resolved=resolved,
-                    warnings=warnings,
+                    warnings=[],
                 )
         if revision_scope in {"TASK", "SUBTASK"}:
             target_issue, target_epic = self._find_target_issue(request.payload.message, current_draft, planner_context)
             if target_issue is not None:
                 if revision_scope == "SUBTASK":
-                    try:
-                        subtasks, resolved, _ = self._generate_chat_stage(
-                            request=request,
-                            prompt_feature="chat_revise_section",
-                            response_model=BacklogPlanSubtaskListDto,
-                            context={
-                                "section_type": "SUBTASK",
-                                "message": request.payload.message,
-                                "current_section": target_issue.as_dict(),
-                                "current_draft": current_draft.as_dict(),
-                                "planner_context": planner_context.as_dict(),
-                            },
-                            max_output_tokens=384,
-                        )
-                    except ServiceError as exc:
-                        if self._should_surface_provider_failure(exc):
-                            raise
-                        resolved = self.provider_registry.resolve_chat_model("chat-respond", "fast")
-                        subtasks = BacklogPlanSubtaskListDto(subtasks=self._fallback_subtask_list(target_issue))
-                        warnings.append("The AI had trouble revising subtasks and used simplified placeholders.")
+                    subtasks, resolved, _ = self._generate_chat_stage(
+                        request=request,
+                        prompt_feature="chat_revise_section",
+                        response_model=BacklogPlanSubtaskListDto,
+                        context={
+                            "section_type": "SUBTASK",
+                            "message": request.payload.message,
+                            "current_section": target_issue.as_dict(),
+                            "current_draft": current_draft.as_dict(),
+                            "planner_context": planner_context.as_dict(),
+                        },
+                        max_output_tokens=384,
+                    )
                     revised_issue = target_issue.model_copy(update={"subtasks": subtasks.subtasks})
                 else:
-                    try:
-                        revised_issue, resolved, _ = self._generate_chat_stage(
-                            request=request,
-                            prompt_feature="chat_revise_section",
-                            response_model=BacklogPlanIssueDraftDto,
-                            context={
-                                "section_type": "TASK",
-                                "message": request.payload.message,
-                                "current_section": target_issue.as_dict(),
-                                "current_draft": current_draft.as_dict(),
-                                "planner_context": planner_context.as_dict(),
-                            },
-                            max_output_tokens=384,
-                        )
-                    except ServiceError as exc:
-                        if self._should_surface_provider_failure(exc):
-                            raise
-                        resolved = self.provider_registry.resolve_chat_model("chat-respond", "fast")
-                        revised_issue = self._fallback_issue_revision(request.payload.message, target_issue)
-                        warnings.append("The AI had trouble revising the task and used a simplified fallback.")
+                    revised_issue, resolved, _ = self._generate_chat_stage(
+                        request=request,
+                        prompt_feature="chat_revise_section",
+                        response_model=BacklogPlanIssueDraftDto,
+                        context={
+                            "section_type": "TASK",
+                            "message": request.payload.message,
+                            "current_section": target_issue.as_dict(),
+                            "current_draft": current_draft.as_dict(),
+                            "planner_context": planner_context.as_dict(),
+                        },
+                        max_output_tokens=384,
+                    )
                 if target_epic:
                     return ProposalOutcome(
                         draft=BacklogPlanDraftDto(
@@ -2559,7 +2223,7 @@ class WorkflowService:
                             backlog_items=[],
                         ),
                         resolved=resolved,
-                        warnings=warnings,
+                        warnings=[],
                     )
                 return ProposalOutcome(
                     draft=BacklogPlanDraftDto(
@@ -2569,7 +2233,7 @@ class WorkflowService:
                         backlog_items=[revised_issue],
                     ),
                     resolved=resolved,
-                    warnings=warnings,
+                    warnings=[],
                 )
         return self._generate_full_plan_proposal(request, planner_context)
 
@@ -2578,55 +2242,40 @@ class WorkflowService:
         request: AiExecuteRequest[ChatRespondRequest],
         planner_context: AiPlannerContextDto,
     ) -> ProposalOutcome:
-        warnings: list[str] = []
-        try:
-            outline, resolved, _ = self._generate_chat_stage(
-                request=request,
-                prompt_feature="chat_generate_outline",
-                response_model=BacklogPlanDraftDto,
-                context={
-                    "message": request.payload.message,
-                    "conversation": [turn.as_dict() for turn in request.payload.conversation],
-                    "current_draft": request.payload.current_draft.as_dict() if request.payload.current_draft else None,
-                    "planner_context": planner_context.as_dict(),
-                },
-                max_output_tokens=768,
-            )
-        except ServiceError as exc:
-            if self._should_surface_provider_failure(exc):
-                raise
-            resolved = self.provider_registry.resolve_chat_model("chat-respond", "fast")
-            warnings.append("The AI had trouble generating the plan outline and used a simplified fallback.")
-            draft = self._fallback_full_plan(request.payload.message, planner_context, request.payload.current_draft)
-            return ProposalOutcome(draft=draft, resolved=resolved, warnings=warnings)
+        outline, resolved, _ = self._generate_chat_stage(
+            request=request,
+            prompt_feature="chat_generate_outline",
+            response_model=BacklogPlanDraftDto,
+            context={
+                "message": request.payload.message,
+                "conversation": [turn.as_dict() for turn in request.payload.conversation],
+                "current_draft": request.payload.current_draft.as_dict() if request.payload.current_draft else None,
+                "planner_context": planner_context.as_dict(),
+            },
+            max_output_tokens=768,
+        )
         expanded_epics: list[BacklogPlanEpicDraftDto] = []
         last_resolved = resolved
         for epic_seed in outline.epics[:MAX_PLANNER_EPICS]:
             matching_epic = self._find_epic_by_identity(request.payload.current_draft, epic_seed)
-            try:
-                expanded, last_resolved, _ = self._generate_chat_stage(
-                    request=request,
-                    prompt_feature="chat_expand_epic",
-                    response_model=BacklogPlanEpicDraftDto,
-                    context={
-                        "message": request.payload.message,
-                        "current_draft": request.payload.current_draft.as_dict() if request.payload.current_draft else None,
-                        "planner_context": planner_context.as_dict(),
-                        "epic_seed": epic_seed.as_dict(),
-                        "current_epic": matching_epic.as_dict() if matching_epic else None,
-                    },
-                    max_output_tokens=1500,
-                )
-            except ServiceError as exc:
-                if self._should_surface_provider_failure(exc):
-                    raise
-                expanded = epic_seed.model_copy(update={"issues": self._fallback_task_list(epic_seed.title, epic_seed)})
-                warnings.append(f"The AI could not fully expand epic \"{epic_seed.title}\" and used placeholder tasks.")
+            expanded, last_resolved, _ = self._generate_chat_stage(
+                request=request,
+                prompt_feature="chat_expand_epic",
+                response_model=BacklogPlanEpicDraftDto,
+                context={
+                    "message": request.payload.message,
+                    "current_draft": request.payload.current_draft.as_dict() if request.payload.current_draft else None,
+                    "planner_context": planner_context.as_dict(),
+                    "epic_seed": epic_seed.as_dict(),
+                    "current_epic": matching_epic.as_dict() if matching_epic else None,
+                },
+                max_output_tokens=1500,
+            )
             expanded_epics.append(expanded)
         return ProposalOutcome(
             draft=outline.model_copy(update={"epics": expanded_epics}),
             resolved=last_resolved,
-            warnings=warnings,
+            warnings=[],
         )
 
     def _generate_chat_stage(
@@ -2660,319 +2309,6 @@ class WorkflowService:
             user_prompt=user_prompt,
         )
         return generated, resolved, prompt_version
-
-    def _should_surface_provider_failure(self, exc: ServiceError) -> bool:
-        return exc.error.startswith("provider_") and exc.error != "provider_schema_mismatch"
-
-    def _fallback_sprint_draft(
-        self,
-        message: str,
-        planner_context: AiPlannerContextDto,
-        current_draft: BacklogPlanDraftDto | None,
-    ) -> BacklogPlanSprintDraftDto:
-        existing = current_draft.sprint if current_draft else None
-        referenced = existing
-        if referenced is None and planner_context.active_sprint and self._message_mentions_title(message, planner_context.active_sprint.name):
-            referenced = BacklogPlanSprintDraftDto(
-                operation="UPDATE",
-                target_id=planner_context.active_sprint.id,
-                name=planner_context.active_sprint.name,
-                goal=planner_context.active_sprint.goal,
-                start_date=planner_context.active_sprint.start_date,
-                end_date=planner_context.active_sprint.end_date,
-            )
-        focus = self._normalize_project_focus(
-            self._extract_focus_area(message, planner_context.name),
-            planner_context.name,
-        )
-        goal = self._build_goal_text(focus, planner_context.name)
-        start_date, end_date = self._derive_sprint_dates(message, referenced)
-        return BacklogPlanSprintDraftDto(
-            operation=referenced.operation if referenced else "CREATE",
-            target_id=referenced.target_id if referenced else None,
-            name=(referenced.name if referenced else None) or self._build_sprint_name(focus, start_date),
-            goal=goal or (referenced.goal if referenced else None),
-            start_date=start_date or (referenced.start_date if referenced else None),
-            end_date=end_date or (referenced.end_date if referenced else None),
-        )
-
-    def _fallback_epic_draft(
-        self,
-        message: str,
-        planner_context: AiPlannerContextDto,
-        current_draft: BacklogPlanDraftDto | None,
-    ) -> BacklogPlanEpicDraftDto:
-        existing = self._find_target_epic(message, current_draft, planner_context)
-        focus = self._normalize_project_focus(
-            self._extract_focus_area(message, existing.title if existing else planner_context.name),
-            planner_context.name,
-        )
-        title = existing.title if existing else self._build_epic_title(focus)
-        description = self._build_epic_description(focus, planner_context.name)
-        return BacklogPlanEpicDraftDto(
-            client_id=existing.client_id if existing else self._new_client_id("epic"),
-            operation=existing.operation if existing else "CREATE",
-            target_id=existing.target_id if existing else None,
-            title=title,
-            description=description,
-            issues=[],
-        )
-
-    def _fallback_task_list(
-        self,
-        message: str,
-        target_epic: BacklogPlanEpicDraftDto | None,
-    ) -> list[BacklogPlanIssueDraftDto]:
-        topic = target_epic.title if target_epic else self._extract_focus_area(message, "delivery work")
-        count = self._extract_requested_count(message, default=3, max_count=5)
-        templates = [
-            ("Define scope for {topic}", "Capture requirements, decisions, and acceptance criteria for {topic}.", 3),
-            ("Implement {topic}", "Build the core workflow for {topic} and cover the main happy path.", 5),
-            ("Validate {topic}", "Test, document, and prepare {topic} for rollout.", 2),
-            ("Measure adoption of {topic}", "Track launch readiness, instrumentation, and support expectations for {topic}.", 2),
-            ("Operationalize {topic}", "Document ownership, alerts, and support steps for {topic}.", 3),
-        ]
-        issues: list[BacklogPlanIssueDraftDto] = []
-        for index, (title_template, description_template, story_points) in enumerate(templates[:count], start=1):
-            rendered_topic = topic.lower() if index > 1 else topic
-            issues.append(
-                BacklogPlanIssueDraftDto(
-                    client_id=self._new_client_id("issue"),
-                    operation="CREATE",
-                    target_id=None,
-                    title=title_template.format(topic=self._title_case_phrase(rendered_topic)),
-                    description=description_template.format(topic=rendered_topic),
-                    type="TASK",
-                    priority="HIGH" if index == 1 else "MEDIUM",
-                    story_points=story_points,
-                    acceptance_criteria=[
-                        f"Scope and dependencies for {rendered_topic} are clearly documented.",
-                        f"The team can review, estimate, and deliver {rendered_topic} without extra clarification.",
-                    ],
-                    subtasks=[],
-                )
-            )
-        return issues
-
-    def _fallback_subtask_list(
-        self,
-        target_issue: BacklogPlanIssueDraftDto,
-    ) -> list[BacklogPlanIssueDraftDto]:
-        topic = target_issue.title
-        templates = [
-            ("Confirm requirements", "Confirm scope, dependencies, and acceptance criteria for {topic}."),
-            ("Implement core changes", "Complete the main implementation work for {topic}."),
-            ("Test and document", "Validate behavior and capture the supporting notes for {topic}."),
-        ]
-        subtasks: list[BacklogPlanIssueDraftDto] = []
-        for title, description in templates:
-            subtasks.append(
-                BacklogPlanIssueDraftDto(
-                    client_id=self._new_client_id("issue"),
-                    operation="CREATE",
-                    target_id=None,
-                    title=f"{title} for {topic}",
-                    description=description.format(topic=topic.lower()),
-                    type="SUBTASK",
-                    priority=target_issue.priority,
-                    story_points=1,
-                    acceptance_criteria=[],
-                    subtasks=[],
-                )
-            )
-        return subtasks
-
-    def _fallback_issue_revision(
-        self,
-        message: str,
-        target_issue: BacklogPlanIssueDraftDto,
-    ) -> BacklogPlanIssueDraftDto:
-        improvement = self._extract_focus_area(message, target_issue.title)
-        updated_criteria = list(target_issue.acceptance_criteria)
-        revision_note = f"Updated to reflect: {improvement.lower()}."
-        if revision_note not in updated_criteria:
-            updated_criteria.append(revision_note)
-        return target_issue.model_copy(
-            update={
-                "description": self._trim_text(
-                    f"{target_issue.description or target_issue.title}. Revised based on the latest request to focus on {improvement.lower()}.",
-                    320,
-                ),
-                "acceptance_criteria": updated_criteria[:4],
-            }
-        )
-
-    def _fallback_full_plan(
-        self,
-        message: str,
-        planner_context: AiPlannerContextDto,
-        current_draft: BacklogPlanDraftDto | None,
-    ) -> BacklogPlanDraftDto:
-        summary_focus = self._normalize_project_focus(
-            self._extract_focus_area(message, planner_context.name),
-            planner_context.name,
-        )
-        summary = (current_draft.summary if current_draft else None) or (
-            f"Delivery plan for {planner_context.name} focused on {summary_focus.lower()}."
-        )
-        sprint = current_draft.sprint if current_draft and current_draft.sprint else self._fallback_sprint_draft(
-            message,
-            planner_context,
-            current_draft,
-        )
-        epic_candidates: list[BacklogPlanEpicDraftDto] = []
-        if current_draft and current_draft.epics:
-            epic_candidates.extend(current_draft.epics[:3])
-        elif planner_context.epics:
-            for epic in planner_context.epics[:3]:
-                epic_candidates.append(
-                    BacklogPlanEpicDraftDto(
-                        client_id=self._new_client_id("epic"),
-                        operation="UPDATE",
-                        target_id=epic.id,
-                        title=epic.title,
-                        description=epic.description,
-                        issues=[],
-                    )
-                )
-        else:
-            for focus in self._derive_full_plan_focuses(message, planner_context):
-                epic_candidates.append(
-                    BacklogPlanEpicDraftDto(
-                        client_id=self._new_client_id("epic"),
-                        operation="CREATE",
-                        target_id=None,
-                        title=self._build_epic_title(focus),
-                        description=self._build_epic_description(focus, planner_context.name),
-                        issues=[],
-                    )
-                )
-        epics = [
-            epic.model_copy(update={"issues": self._fallback_task_list(epic.title, epic)})
-            for epic in epic_candidates[:MAX_PLANNER_EPICS]
-        ]
-        backlog_items = []
-        if not epics:
-            backlog_items = self._fallback_task_list(message, None)
-        return BacklogPlanDraftDto(
-            summary=summary,
-            sprint=sprint,
-            epics=epics,
-            backlog_items=backlog_items,
-        )
-
-    def _extract_focus_area(self, message: str, fallback: str) -> str:
-        normalized = self._trim_text(message, 220) or fallback
-        patterns = [
-            r"\b(?:for|about|around|focused on|covering)\s+(.+)$",
-            r"\b(?:sprint|epic|task|tasks|subtask|subtasks|plan|backlog)\b\s+(.+)$",
-        ]
-        for pattern in patterns:
-            match = re.search(pattern, normalized, re.IGNORECASE)
-            if not match:
-                continue
-            candidate = self._clean_focus_area(match.group(1))
-            if candidate:
-                return candidate
-        return self._clean_focus_area(normalized) or fallback
-
-    def _normalize_project_focus(self, focus: str, project_name: str) -> str:
-        normalized_focus = (focus or "").strip()
-        if not normalized_focus:
-            return project_name
-        if normalized_focus.lower().startswith(project_name.lower()):
-            remainder = normalized_focus[len(project_name):].strip(" .,:;-")
-            remainder = re.sub(r"^(focused on|for|around)\s+", "", remainder, flags=re.IGNORECASE)
-            if remainder:
-                return remainder
-        return normalized_focus
-
-    def _clean_focus_area(self, value: str | None) -> str:
-        if not value:
-            return ""
-        cleaned = value.strip(" .,:;-")
-        cleaned = re.sub(r"\b(next week|this week|next sprint|this sprint|over the next \d+ weeks?)\b.*$", "", cleaned, flags=re.IGNORECASE)
-        cleaned = re.sub(r"\b(please|for review|now)\b$", "", cleaned, flags=re.IGNORECASE).strip(" .,:;-")
-        return cleaned[:80]
-
-    def _build_goal_text(self, focus: str, project_name: str) -> str:
-        focus_text = focus.lower()
-        if focus_text == project_name.lower():
-            return f"Advance the next delivery milestone for {project_name}."
-        return f"Move {focus_text} forward for {project_name}."
-
-    def _derive_sprint_dates(
-        self,
-        message: str,
-        referenced: BacklogPlanSprintDraftDto | None,
-    ) -> tuple[str | None, str | None]:
-        lowered = (message or "").lower()
-        today = datetime.now(UTC).date()
-        if "this week" in lowered:
-            start = today - timedelta(days=today.weekday())
-            end = start + timedelta(days=6)
-            return start.isoformat(), end.isoformat()
-        if "next week" in lowered:
-            days_until_next_monday = 7 - today.weekday()
-            start = today + timedelta(days=days_until_next_monday)
-            end = start + timedelta(days=6)
-            return start.isoformat(), end.isoformat()
-        if "two week" in lowered or "2 week" in lowered or "fortnight" in lowered:
-            start = today + timedelta(days=max(1, 7 - today.weekday()))
-            end = start + timedelta(days=13)
-            return start.isoformat(), end.isoformat()
-        if referenced and referenced.start_date and referenced.end_date:
-            return referenced.start_date, referenced.end_date
-        return None, None
-
-    def _build_sprint_name(self, focus: str, start_date: str | None) -> str:
-        if focus:
-            return f"{self._title_case_phrase(focus)} Sprint"
-        if start_date:
-            return f"Sprint {start_date}"
-        return "Planned Sprint"
-
-    def _build_epic_title(self, focus: str) -> str:
-        return self._title_case_phrase(focus)
-
-    def _build_epic_description(self, focus: str, project_name: str) -> str:
-        return f"Coordinate delivery for {focus.lower()} within {project_name}."
-
-    def _title_case_phrase(self, value: str) -> str:
-        words = re.findall(r"[A-Za-z0-9']+", value)
-        if not words:
-            return value
-        return " ".join(word.capitalize() for word in words[:8])
-
-    def _extract_requested_count(self, message: str, *, default: int, max_count: int) -> int:
-        lowered = (message or "").lower()
-        match = re.search(r"\b([1-9])\s+(?:tasks?|subtasks?)\b", lowered)
-        if match:
-            return min(max_count, max(1, int(match.group(1))))
-        word_map = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5}
-        for word, count in word_map.items():
-            if re.search(rf"\b{word}\s+(?:tasks?|subtasks?)\b", lowered):
-                return min(max_count, count)
-        return default
-
-    def _derive_full_plan_focuses(
-        self,
-        message: str,
-        planner_context: AiPlannerContextDto,
-    ) -> list[str]:
-        focus = self._extract_focus_area(message, planner_context.name)
-        candidates = [focus]
-        if planner_context.description:
-            sentences = re.split(r"[.!?]", planner_context.description)
-            for sentence in sentences:
-                cleaned = self._clean_focus_area(sentence)
-                if cleaned and cleaned not in candidates:
-                    candidates.append(cleaned)
-                if len(candidates) >= 3:
-                    break
-        while len(candidates) < 3:
-            candidates.append(f"{planner_context.name} Delivery {len(candidates) + 1}")
-        return candidates[:3]
 
     def _build_proposal_reply(self, intent: ChatIntentDto, draft: BacklogPlanDraftDto) -> str:
         if intent.intent == "CREATE_SPRINT":
@@ -3426,62 +2762,6 @@ class WorkflowService:
             },
         )
 
-    def _compact_project_copilot_payload(
-        self,
-        payload: ProjectCopilotChatRequest,
-    ) -> ProjectCopilotChatRequest:
-        return payload.model_copy(
-            update={
-                "message": self._trim_text(payload.message, MAX_COPILOT_MESSAGE_CHARS),
-                "conversation": self._compact_copilot_conversation(payload.conversation),
-                "attachments": self._compact_copilot_attachments(payload.attachments),
-            },
-        )
-
-    def _compact_copilot_conversation(
-        self,
-        conversation: list[ProjectCopilotConversationTurnDto],
-    ) -> list[ProjectCopilotConversationTurnDto]:
-        recent_turns = conversation[-MAX_COPILOT_CONVERSATION_TURNS:]
-        selected: list[ProjectCopilotConversationTurnDto] = []
-        total_chars = 0
-
-        for turn in reversed(recent_turns):
-            compact_content = self._trim_text(turn.content, 1_200)
-            if not compact_content:
-                continue
-
-            if selected and total_chars + len(compact_content) > MAX_COPILOT_CONVERSATION_CHARS:
-                break
-
-            selected.append(
-                ProjectCopilotConversationTurnDto(
-                    role=turn.role,
-                    content=compact_content,
-                ),
-            )
-            total_chars += len(compact_content)
-
-        return list(reversed(selected))
-
-    def _compact_copilot_attachments(
-        self,
-        attachments: list[ProjectCopilotAttachmentDto],
-    ) -> list[ProjectCopilotAttachmentDto]:
-        compact: list[ProjectCopilotAttachmentDto] = []
-        for attachment in attachments[:5]:
-            compact.append(
-                attachment.model_copy(
-                    update={
-                        "extracted_text": self._trim_text(
-                            attachment.extracted_text,
-                            MAX_COPILOT_ATTACHMENT_EXTRACT_CHARS,
-                        ),
-                    },
-                ),
-            )
-        return compact
-
     def _compact_planner_attachments(
         self,
         attachments: list[PlannerAttachmentDto],
@@ -3568,109 +2848,6 @@ class WorkflowService:
                 for domain, terms in issue_profile["domain_signals"].items()
             },
         }
-
-    def _assignment_fallback_response(
-        self,
-        db: Session,
-        request: AiExecuteRequest[Any],
-        issue: Any,
-        ranked: list[AssignmentCandidateDto],
-        error: ServiceError,
-    ) -> AiExecuteResponse[AssignmentSuggestionResultDto]:
-        result = self._build_assignment_fallback_result(request.payload.issue_id, issue, ranked)
-        run = AIRun(
-            feature="assignment-suggest",
-            project_id=request.project_id,
-            actor_id=request.actor.user_id,
-            status="READY",
-            provider="nvidia",
-            model="deterministic-assignment-fallback",
-            prompt_version="v1",
-            completed_at=datetime.now(UTC),
-        )
-        db.add(run)
-        db.flush()
-        suggestion_id = str(uuid4())
-        db.add(
-            AISuggestion(
-                id=suggestion_id,
-                run_id=run.id,
-                feature="assignment-suggest",
-                project_id=request.project_id,
-                entity_type="ISSUE",
-                entity_id=request.payload.issue_id,
-                result_json=result.model_dump(by_alias=True, mode="json"),
-            ),
-        )
-        db.flush()
-        return AiExecuteResponse[AssignmentSuggestionResultDto](
-            suggestion_id=suggestion_id,
-            feature="assignment-suggest",
-            status="READY",
-            provider="nvidia",
-            model="deterministic-assignment-fallback",
-            prompt_version="v1",
-            warnings=[
-                "The online AI provider did not answer in time, so NovaTask returned the deterministic skill/workload shortlist.",
-                error.detail,
-            ],
-            result=result,
-        )
-
-    def _build_assignment_fallback_result(
-        self,
-        issue_id: str,
-        issue: Any,
-        ranked: list[AssignmentCandidateDto],
-    ) -> AssignmentSuggestionResultDto:
-        top = ranked[0] if ranked else None
-        required_skills = self._assignment_required_skills(issue, ranked)
-        return AssignmentSuggestionResultDto(
-            issue_id=issue_id,
-            headline=(
-                f"{top.display_name} is the strongest assignment match."
-                if top
-                else "No assignment candidate could be ranked."
-            ),
-            summary=(
-                "NovaTask compared each member's skill overlap, current delivery load, and project role fit. "
-                "The top recommendation is the strongest balance between relevant context, available capacity, and ownership readiness for this specific issue."
-            ),
-            recommended_user_id=top.user_id if top else None,
-            required_skills=required_skills,
-            suggestions=ranked,
-        )
-
-    def _assignment_required_skills(self, issue: Any, ranked: list[AssignmentCandidateDto]) -> list[str]:
-        seen: set[str] = set()
-        required: list[str] = []
-        for candidate in ranked:
-            for skill in candidate.matched_skills:
-                key = skill.strip().lower()
-                if not key or key in seen:
-                    continue
-                seen.add(key)
-                required.append(skill)
-                if len(required) >= 6:
-                    return required
-        profile = self._assignment_issue_profile(issue.title, issue.description, getattr(issue, "labels", []) or [])
-        for domain in profile["required_domains"]:
-            name = self._assignment_domain_label(domain)
-            key = name.strip().lower()
-            if key and key not in seen:
-                seen.add(key)
-                required.append(name)
-            if len(required) >= 6:
-                return required
-        for label in getattr(issue, "labels", []) or []:
-            name = self._assignment_label_name(label)
-            key = (name or "").strip().lower()
-            if key and key not in seen:
-                seen.add(key)
-                required.append(name)
-            if len(required) >= 6:
-                break
-        return required
 
     def _finalize_intake_form_draft(self, draft: IntakeFormDraftDto) -> IntakeFormDraftDto:
         fields: list[IntakeFormDraftFieldDto] = []
