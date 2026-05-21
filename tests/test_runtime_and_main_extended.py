@@ -26,12 +26,20 @@ class _FakeProviderRegistry:
         return ("ollama", "nomic-embed-text", "fake-embedding-model")
 
 
+class _FakeResult:
+    def scalar_one_or_none(self) -> int:
+        # _verify_required_constraints treats None as "constraint missing" and
+        # raises. Return 1 so the schema-verification path completes.
+        return 1
+
+
 class _FakeEngineConnection:
     def __init__(self) -> None:
         self.executed: list[str] = []
 
-    def execute(self, statement: object) -> None:
+    def execute(self, statement: object, parameters: object | None = None) -> _FakeResult:
         self.executed.append(str(statement))
+        return _FakeResult()
 
 
 class _FakeEngine:
@@ -64,6 +72,8 @@ def _runtime_settings(*, auto_create_schema: bool) -> SimpleNamespace:
         novatask_internal_base_url="http://localhost:8080",
         ollama_base_url="http://localhost:11434",
         nvidia_base_url="https://integrate.api.nvidia.com/v1",
+        groq_base_url="https://api.groq.com/openai/v1",
+        cloudflare_workers_ai_base_url="https://api.cloudflare.com/client/v4",
         chat_provider_default="ollama",
         chat_model_fast="qwen3:8b",
         chat_model_reasoning="qwen3:8b",
@@ -135,9 +145,12 @@ def test_service_runtime_initialize_optionally_creates_schema(
     runtime.initialize()
 
     assert runtime.provider_registry.validate_calls == 1
-    assert engine.begin_calls == 1
+    # initialize() now opens three transactions: CREATE EXTENSION, the
+    # bootstrap constraint DDL block, and the post-bootstrap verification.
+    assert engine.begin_calls == 3
     assert create_all_calls == [engine]
     assert any("CREATE EXTENSION IF NOT EXISTS vector" in statement for statement in engine.connection.executed)
+    assert any("uq_documents_project_entity" in statement for statement in engine.connection.executed)
 
 
 def test_get_runtime_is_cached(monkeypatch: pytest.MonkeyPatch) -> None:

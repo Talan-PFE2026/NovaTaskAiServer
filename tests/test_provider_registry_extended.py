@@ -73,10 +73,10 @@ def test_invalid_feature_override_provider_raises(monkeypatch: pytest.MonkeyPatc
         json.dumps({"semantic-search": {"provider": "invalid"}}),
     )
 
-    settings = Settings(_env_file=None)
-
-    with pytest.raises(ValueError, match="must use provider 'ollama' or 'nvidia'"):
-        ProviderRegistry(settings)
+    # The provider whitelist is enforced by the Settings validator (so a bad
+    # config fails fast at startup) rather than deferred to ProviderRegistry.
+    with pytest.raises(ValueError, match="must use provider 'ollama', 'nvidia', 'groq', or 'cloudflare'"):
+        Settings(_env_file=None)
 
 
 def test_validate_startup_checks_embedding_and_provider_availability(
