@@ -4,7 +4,7 @@ from datetime import datetime
 from uuid import uuid4
 
 from pgvector.sqlalchemy import Vector
-from sqlalchemy import DateTime, ForeignKey, Index, Integer, JSON, String, Text, UniqueConstraint, func
+from sqlalchemy import Boolean, DateTime, ForeignKey, Index, Integer, JSON, String, Text, UniqueConstraint, func
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 
@@ -103,6 +103,17 @@ class ReindexJob(Base):
     # Lease timestamp refreshed at claim and after each page commit. A stale
     # claimed_at lets _claim_next_reindex_job re-claim jobs whose worker died.
     claimed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Bounded retry counter: a failed run re-queues the job with attempt_count
+    # incremented until MAX_REINDEX_ATTEMPTS, then settles on FAILED.
+    attempt_count: Mapped[int] = mapped_column(
+        Integer, default=0, server_default="0", nullable=False
+    )
+    # The project-wide soft-delete in _run_reindex_job must run at most once
+    # per logical job. Without this flag a retry would re-delete the documents
+    # already re-indexed by the prior attempt's successful pages.
+    soft_delete_done: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default=func.false(), nullable=False
+    )
 
 
 class IdempotencyRecord(Base):

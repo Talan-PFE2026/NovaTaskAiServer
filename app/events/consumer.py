@@ -48,12 +48,21 @@ class DomainEventConsumer:
             if message.error():
                 logger.error("Kafka error: %s", message.error())
                 continue
-            payload = json.loads(message.value().decode("utf-8"))
-            event = AiIndexSyncEventDto.model_validate(payload)
+            try:
+                payload = json.loads(message.value().decode("utf-8"))
+                event = AiIndexSyncEventDto.model_validate(payload)
+            except Exception:
+                logger.exception(
+                    "Dropping malformed Kafka message topic=%s partition=%s offset=%s",
+                    message.topic(),
+                    message.partition(),
+                    message.offset(),
+                )
+                continue
             self.dispatch(event)
 
     def dispatch(self, event: AiIndexSyncEventDto) -> None:
-        dispatch_domain_event(event)
+        safe_dispatch_domain_event(event)
 
 
 def dispatch_domain_event(event: AiIndexSyncEventDto) -> None:

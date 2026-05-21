@@ -20,6 +20,10 @@ REINDEX_POLL_INTERVAL_SECONDS = 5.0
 # After this much wall time without a heartbeat, a RUNNING job is treated as
 # abandoned (worker died, OOM, deploy mid-flight) and re-claimable.
 REINDEX_CLAIM_LEASE_SECONDS = 600.0
+# Total attempts (initial + retries) before a failed job settles on FAILED.
+# Bounded so a deterministically-broken job can't loop forever; sized for the
+# transient-failure mode (NVIDIA rate-limit blip, brief network hiccup).
+MAX_REINDEX_ATTEMPTS = 3
 
 
 def _payload_value(payload: dict[str, Any], *keys: str) -> str | None:
@@ -191,7 +195,14 @@ def reindex_project(project_id: str, request_id: str | None = None) -> None:
 def run_reindex_worker_forever(poll_interval_seconds: float = REINDEX_POLL_INTERVAL_SECONDS) -> None:
     runtime = get_runtime()
     while True:
-        processed = _process_next_reindex_job(runtime)
+        try:
+            processed = _process_next_reindex_job(runtime)
+        except Exception:
+            # Claim itself failed (DB hiccup) — the job-level failure path is
+            # already handled inside _process_next_reindex_job. Log and back
+            # off so a transient outage can't kill the worker.
+            logger.exception("Reindex worker iteration failed; backing off")
+            processed = False
         if not processed:
             sleep(poll_interval_seconds)
 
@@ -204,10 +215,53 @@ def _process_next_reindex_job(runtime) -> bool:
     try:
         _run_reindex_job(runtime, project_id, job_id=job_id)
     except Exception as exc:
-        _mark_reindex_job_failed(runtime, job_id, exc)
-        raise
+        logger.exception(
+            "Reindex job failed job_id=%s project_id=%s",
+            job_id,
+            project_id,
+        )
+        _handle_reindex_job_failure(runtime, job_id, project_id, exc)
+        return True
     _mark_reindex_job_completed(runtime, job_id)
     return True
+
+
+def _handle_reindex_job_failure(
+    runtime, job_id: str, project_id: str, error: BaseException
+) -> None:
+    # Bounded auto-retry: a partial run leaves docs that were re-indexed by
+    # earlier pages live. Re-queue (preserving soft_delete_done) so the next
+    # claim picks up the remaining work without re-deleting them. Only after
+    # MAX_REINDEX_ATTEMPTS do we settle on FAILED.
+    with runtime.session_factory() as db:
+        job = db.get(ReindexJob, job_id)
+        if job is None:
+            return
+        job.attempt_count = (job.attempt_count or 0) + 1
+        job.error_message = str(error)
+        if job.attempt_count >= MAX_REINDEX_ATTEMPTS:
+            job.status = "FAILED"
+            job.completed_at = datetime.now(UTC)
+            db.commit()
+            logger.error(
+                "Reindex job exhausted retries job_id=%s project_id=%s attempts=%s",
+                job_id,
+                project_id,
+                job.attempt_count,
+            )
+            return
+        # Re-queue: clear the lease so _claim_next_reindex_job picks it up on
+        # the next iteration. soft_delete_done stays as-is so the retry skips
+        # the project-wide delete that already ran in the first attempt.
+        job.status = "QUEUED"
+        job.claimed_at = None
+        db.commit()
+        logger.warning(
+            "Reindex job re-queued for retry job_id=%s project_id=%s attempts=%s",
+            job_id,
+            project_id,
+            job.attempt_count,
+        )
 
 
 def _claim_next_reindex_job(runtime) -> tuple[str, str] | None:
@@ -258,12 +312,17 @@ def _claim_next_reindex_job(runtime) -> tuple[str, str] | None:
 
 
 def _refresh_reindex_claim(runtime, job_id: str) -> None:
-    with runtime.session_factory() as db:
-        job = db.get(ReindexJob, job_id)
-        if job is None:
-            return
-        job.claimed_at = datetime.now(UTC)
-        db.commit()
+    # Best-effort: a transient DB error here shouldn't sink the job. If the
+    # lease genuinely expires the stale-claim sweeper will re-pick it up.
+    try:
+        with runtime.session_factory() as db:
+            job = db.get(ReindexJob, job_id)
+            if job is None:
+                return
+            job.claimed_at = datetime.now(UTC)
+            db.commit()
+    except Exception:
+        logger.warning("Failed to refresh reindex lease job_id=%s", job_id, exc_info=True)
 
 
 def _mark_reindex_job_completed(runtime, job_id: str) -> None:
@@ -276,23 +335,32 @@ def _mark_reindex_job_completed(runtime, job_id: str) -> None:
         db.commit()
 
 
-def _mark_reindex_job_failed(runtime, job_id: str, error: BaseException) -> None:
+def _claim_soft_delete(runtime, job_id: str | None, project_id: str) -> bool:
+    # Atomically flip soft_delete_done and run the project-wide soft-delete in
+    # one transaction so a crash between the two can't strand the flag set
+    # without the delete (or vice versa). Returns False only if the job row is
+    # gone — in which case the caller bails rather than blindly deleting docs.
     with runtime.session_factory() as db:
-        job = db.get(ReindexJob, job_id)
-        if job is None:
-            return
-        job.status = "FAILED"
-        job.completed_at = datetime.now(UTC)
-        job.error_message = str(error)
+        if job_id is not None:
+            job = db.get(ReindexJob, job_id)
+            if job is None:
+                return False
+            if job.soft_delete_done:
+                return True
+            job.soft_delete_done = True
+        runtime.retrieval_service.delete_project_documents(db, project_id)
         db.commit()
+        return True
 
 
 def _run_reindex_job(runtime, project_id: str, job_id: str | None = None) -> None:
     # Soft-delete in its own short transaction so the embedding-heavy work
-    # below runs without a long-held delete lock or snapshot.
-    with runtime.session_factory() as db:
-        runtime.retrieval_service.delete_project_documents(db, project_id)
-        db.commit()
+    # below runs without a long-held delete lock or snapshot. On a retry,
+    # earlier-attempt pages have already revived docs (cleared deleted_at) and
+    # re-running the delete would clobber them — skip when soft_delete_done is
+    # already set on the job row.
+    if not _claim_soft_delete(runtime, job_id, project_id):
+        return  # job vanished between claim and run; nothing safe to do
 
     for entity_type in ("ISSUE", "COMMENT", "ATTACHMENT"):
         page_number = 0
