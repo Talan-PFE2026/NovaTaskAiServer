@@ -857,7 +857,6 @@ class WorkflowService:
             return "MEDIUM"
         return normalized if normalized in {"LOW", "MEDIUM", "HIGH"} else "MEDIUM"
 
-    _PRIORITY_ORDER = {"HIGHEST": 0, "CRITICAL": 0, "HIGH": 1, "MEDIUM": 2, "LOW": 3, "LOWEST": 4}
     _PRIORITY_LABELS = {
         "HIGHEST": "Highest priority",
         "CRITICAL": "Critical priority",
@@ -2539,21 +2538,11 @@ class WorkflowService:
         words = [word for word in re.findall(r"[a-z0-9]+", lowered_title) if len(word) >= 4]
         return len(words) >= 2 and sum(1 for word in words if word in lowered_message) >= 2
 
-    def _meaningful_word_count(self, message: str) -> int:
-        return len([word for word in re.findall(r"[a-z0-9]+", message.lower()) if len(word) >= 3])
-
     def _message_mentions_items(self, message: str) -> bool:
         lowered = (message or "").lower()
         return any(
             token in lowered
             for token in ("task", "tasks", "story", "stories", "issue", "issues", "item", "items", "feature", "features")
-        )
-
-    def _message_has_timing_hint(self, message: str) -> bool:
-        lowered = message.lower()
-        return any(
-            token in lowered
-            for token in ("next week", "this week", "sprint", "days", "weeks", "month", "quarter", "by ", "before ", "after ")
         )
 
     def _new_client_id(self, prefix: str) -> str:

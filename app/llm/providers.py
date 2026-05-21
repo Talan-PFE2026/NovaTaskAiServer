@@ -654,16 +654,6 @@ def _request_headers(request_id: str | None) -> dict[str, str]:
     return headers
 
 
-def _extract_ollama_chat_content(payload: dict[str, object]) -> str:
-    message = payload.get("message")
-    if not isinstance(message, dict):
-        raise ValueError("Ollama response did not include a message object.")
-    content = message.get("content")
-    if isinstance(content, str):
-        return _strip_thinking_tags(content)
-    raise ValueError("Ollama response content was not a string.")
-
-
 def _extract_chat_content(payload: dict[str, object]) -> str:
     native_result_text = _extract_text_value(payload.get("result"))
     if native_result_text:

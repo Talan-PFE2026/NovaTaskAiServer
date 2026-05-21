@@ -23,7 +23,6 @@ from app.llm.providers import (
     OllamaChatModel,
     OllamaEmbeddingModel,
     _extract_chat_content,
-    _extract_ollama_chat_content,
     _request_headers,
     _strip_thinking_tags as provider_strip_thinking_tags,
 )
@@ -160,10 +159,6 @@ def test_provider_helper_functions_cover_parsing_variants() -> None:
 
     with pytest.raises(ValueError, match="any chat choices"):
         _extract_chat_content({})
-
-    assert _extract_ollama_chat_content({"message": {"content": "<think>h</think>done"}}) == "done"
-    with pytest.raises(ValueError, match="message object"):
-        _extract_ollama_chat_content({"message": "bad"})
 
     assert provider_strip_thinking_tags("<think>a</think>") == "<think>a</think>"
     assert provider_strip_thinking_tags("ok <think>a</think> done") == "ok  done"
