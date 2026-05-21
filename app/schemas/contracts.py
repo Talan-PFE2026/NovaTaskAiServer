@@ -76,14 +76,6 @@ class OperationAcceptedDto(NovaTaskBaseModel):
     message: str
 
 
-class AiApplyMetadataDto(NovaTaskBaseModel):
-    suggestion_id: str
-    provider: str
-    model: str
-    prompt_version: str
-    accepted_by_user_id: str
-
-
 class PlannerAttachmentDto(NovaTaskBaseModel):
     name: str
     mime_type: str | None = None
@@ -653,24 +645,6 @@ class IntakeTriageDto(NovaTaskBaseModel):
     reasoning: str
 
 
-class IssueSummaryDto(NovaTaskBaseModel):
-    issue_id: str
-    headline: str
-    summary: str
-    key_points: list[str] = Field(default_factory=list)
-    blockers: list[str] = Field(default_factory=list)
-    next_actions: list[str] = Field(default_factory=list)
-
-
-class DiscussionSummaryDto(NovaTaskBaseModel):
-    issue_id: str
-    headline: str
-    summary: str
-    decisions: list[str] = Field(default_factory=list)
-    blockers: list[str] = Field(default_factory=list)
-    next_actions: list[str] = Field(default_factory=list)
-
-
 class CommentSummaryDto(NovaTaskBaseModel):
     issue_id: str
     headline: str
@@ -961,17 +935,6 @@ class AiIndexSyncEventDto(NovaTaskBaseModel):
     entity_type: Literal["EPIC", "ISSUE", "COMMENT", "ATTACHMENT"]
     entity_id: str
     source_updated_at: datetime | None = None
-
-
-class DomainEventDto(NovaTaskBaseModel):
-    event_id: str
-    event_type: str
-    occurred_at: datetime
-    project_id: str | None = None
-    aggregate_type: str
-    aggregate_id: str
-    actor_id: str | None = None
-    payload: dict[str, Any] = Field(default_factory=dict)
 
 
 class StoryPointEstimateRequest(NovaTaskBaseModel):

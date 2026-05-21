@@ -21,7 +21,6 @@ class Settings(BaseSettings):
 
     app_name: str = "NovaTask AI Service"
     environment: str = "development"
-    api_prefix: str = "/v1"
     log_level: str = "INFO"
 
     novatask_inbound_service_name: str | None = Field(default=None, alias="NOVATASK_INBOUND_SERVICE_NAME")

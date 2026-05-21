@@ -151,7 +151,6 @@ def test_wrapper_methods_call_expected_paths_and_params(monkeypatch: pytest.Monk
     assert client.get_sprint_context("p1", "s1", "req")["cls"] == "AiSprintContextDto"
     assert client.get_intake_submission("sub-1", "req")["cls"] == "AiIntakeSubmissionContextDto"
     assert client.get_attachment_download_url("att-1", "req")["cls"] == "AiAttachmentDownloadDto"
-    assert client.export_index_page("p1", "ISSUE", "req", page=2, size=50)["cls"] == "IndexPageDto"
     assert client.get_index_document("p1", "ISSUE", "i1", "req")["cls"] == "IndexDocumentDto"
     assert client.export_index_documents("p1", "ISSUE", "req", page=1, size=20)["cls"] == "IndexPageDto"
 
@@ -167,11 +166,6 @@ def test_wrapper_methods_call_expected_paths_and_params(monkeypatch: pytest.Monk
         ("/internal/ai/projects/p1/sprints/s1", "req", None),
         ("/internal/ai/intake-submissions/sub-1", "req", None),
         ("/internal/ai/attachments/att-1/download-url", "req", None),
-        (
-            "/internal/ai/projects/p1/index/ISSUE",
-            "req",
-            {"page": 2, "size": 50},
-        ),
         (
             "/internal/ai/projects/p1/index-documents/ISSUE/i1",
             "req",

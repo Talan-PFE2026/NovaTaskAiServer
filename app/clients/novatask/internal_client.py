@@ -142,23 +142,6 @@ class NovaTaskInternalClient:
             self._get(f"/internal/ai/attachments/{attachment_id}/download-url", request_id),
         )
 
-    def export_index_page(
-        self,
-        project_id: str,
-        entity_type: str,
-        request_id: str | None,
-        *,
-        page: int = 0,
-        size: int = 100,
-    ) -> IndexPageDto:
-        return IndexPageDto.model_validate(
-            self._get(
-                f"/internal/ai/projects/{project_id}/index/{entity_type}",
-                request_id,
-                params={"page": page, "size": size},
-            ),
-        )
-
     def get_index_document(
         self,
         project_id: str,

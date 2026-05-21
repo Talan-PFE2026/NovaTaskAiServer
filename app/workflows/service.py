@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from decimal import Decimal
 import logging
 import re
@@ -43,7 +43,6 @@ from app.schemas.contracts import (
     CommentSummaryDto,
     DeveloperOverloadExplainRequest,
     DeveloperOverloadExplanationDto,
-    EpicLiteDto,
     EstimateSignals,
     EstimateSimilarIssue,
     EstimatePointsRequest,
@@ -56,7 +55,6 @@ from app.schemas.contracts import (
     IntakeTriageDto,
     IntakeTriageRequest,
     IssueEstimate,
-    IssueSummaryDto,
     IssueSummaryRequest,
     OnboardingBriefingDto,
     OnboardingBriefingLlmDto,
@@ -70,7 +68,6 @@ from app.schemas.contracts import (
     TeammatePointerDto,
     SearchQueryRequest,
     SemanticSearchDto,
-    SprintLiteDto,
     SprintReportNarrativeDto,
     SprintReportRequest,
     SprintOverloadExplainRequest,
@@ -1436,44 +1433,6 @@ class WorkflowService:
             },
             entity_id=project_id,
             result_transform=self._finalize_intake_form_draft,
-        )
-
-    def execute_issue_summary(
-        self,
-        db: Session,
-        request: AiExecuteRequest[IssueSummaryRequest],
-        issue_id: str,
-    ) -> AiExecuteResponse[IssueSummaryDto]:
-        project_id = self._require_project_id(request)
-        issue = self.internal_client.get_issue_context(project_id, issue_id, request.request_id)
-        retrieval_results = self.retrieval_service.search(
-            db,
-            request.request_id,
-            project_id,
-            f"{issue.title}\n{issue.description or ''}",
-            5,
-        )
-        attachment_results = []
-        if request.payload.include_attachments:
-            attachment_results = [result.as_dict() for result in retrieval_results if result.entity_type == "ATTACHMENT"]
-        return self._execute_structured(
-            db,
-            request,
-            response_model=IssueSummaryDto,
-            plan=FeaturePlan(
-                feature="issue-summary",
-                prompt_feature="issue_summary",
-                prompt_version="v1",
-                model_tier="reasoning",
-                entity_type="ISSUE",
-            ),
-            prompt_context={
-                "issue_context": issue.as_dict(),
-                "retrieval_results": [result.as_dict() for result in retrieval_results],
-                "attachment_results": attachment_results,
-            },
-            entity_id=issue_id,
-            result_transform=lambda model: model.model_copy(update={"issue_id": issue_id}),
         )
 
     def execute_comment_summary(
