@@ -4,7 +4,7 @@ from datetime import datetime
 from uuid import uuid4
 
 from pgvector.sqlalchemy import Vector
-from sqlalchemy import Boolean, DateTime, ForeignKey, Index, Integer, JSON, String, Text, UniqueConstraint, func
+from sqlalchemy import Boolean, DateTime, ForeignKey, Index, Integer, JSON, String, Text, UniqueConstraint, false, func
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 
@@ -112,7 +112,7 @@ class ReindexJob(Base):
     # per logical job. Without this flag a retry would re-delete the documents
     # already re-indexed by the prior attempt's successful pages.
     soft_delete_done: Mapped[bool] = mapped_column(
-        Boolean, default=False, server_default=func.false(), nullable=False
+        Boolean, default=False, server_default=false(), nullable=False
     )
 
 
