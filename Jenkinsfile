@@ -27,6 +27,7 @@ pipeline {
 
         stage('Test') {
             steps {
+                sh 'cp .env.example .env'
                 sh 'uv run pytest --junitxml=reports/junit.xml --cov=app --cov-report=xml'
             }
             post {
@@ -61,6 +62,13 @@ pipeline {
         }
 
         stage('Deploy') {
+            environment {
+                NVIDIA_API_KEY            = credentials('nvidia-api-key')
+                GROQ_API_KEY              = credentials('groq-api-key')
+                CLOUDFLARE_API_TOKEN      = credentials('cloudflare-api-token')
+                CLOUDFLARE_ACCOUNT_ID     = credentials('cloudflare-account-id')
+                NOVATASK_INTERNAL_API_KEY = credentials('novatask-internal-api-key')
+            }
             steps {
                 sh "docker compose up -d ai-api ai-events"
             }
