@@ -27,7 +27,6 @@ pipeline {
 
         stage('Test') {
             steps {
-                sh 'cp .env.example .env'
                 sh 'uv run pytest --junitxml=reports/junit.xml --cov=app --cov-report=xml'
             }
             post {
