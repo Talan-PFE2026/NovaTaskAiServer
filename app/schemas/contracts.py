@@ -580,12 +580,19 @@ class AiBriefingSprintCadenceDto(NovaTaskBaseModel):
     average_velocity: float | None = None
 
 
+class AiMemberSkillDto(NovaTaskBaseModel):
+    name: str
+    approved: bool = False
+    approved_by_name: str | None = None
+
+
 class AiOnboardingContextDto(NovaTaskBaseModel):
     project: AiBriefingProjectDto
     member_id: str
     member_display_name: str | None = None
     member_project_role: str
     member_skills: list[str] = Field(default_factory=list)
+    member_skill_details: list[AiMemberSkillDto] = Field(default_factory=list)
     active_sprint: AiBriefingSprintDto | None = None
     active_epics: list[AiBriefingEpicDto] = Field(default_factory=list)
     member_focus: list[AiBriefingFocusIssueDto] = Field(default_factory=list)
@@ -734,6 +741,7 @@ class AiMemberSnapshotDto(NovaTaskBaseModel):
     email: str
     project_role: str | None = None
     skills: list[str] = Field(default_factory=list)
+    skill_details: list[AiMemberSkillDto] = Field(default_factory=list)
     open_issue_count: int = 0
     active_sprint_issue_count: int = 0
 

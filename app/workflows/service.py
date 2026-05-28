@@ -2997,6 +2997,12 @@ class WorkflowService:
                 member.skills,
                 issue_keywords,
             )
+            approved_skill_names = {
+                detail.name
+                for detail in (getattr(member, "skill_details", None) or [])
+                if detail.approved
+            }
+            approved_match_count = sum(1 for skill in matched if skill in approved_skill_names)
             domain_coverage = (
                 len(matched_domains) / len(required_domains)
                 if required_domains
@@ -3007,6 +3013,7 @@ class WorkflowService:
                 domain_coverage=domain_coverage,
                 direct_match_count=direct_match_count,
                 has_required_domains=bool(required_domains),
+                approved_match_count=approved_match_count,
             )
             availability, availability_score = self._assignment_availability(open_issues, active)
             role_score = self._assignment_role_score(member.project_role)
@@ -3209,12 +3216,15 @@ class WorkflowService:
         domain_coverage: float,
         direct_match_count: int,
         has_required_domains: bool,
+        approved_match_count: int = 0,
     ) -> float:
+        approval_bonus = min(8.0, approved_match_count * 4.0)
+
         if not has_required_domains:
             if matched_skill_count >= 2:
-                return 78.0
+                return min(100.0, 78.0 + approval_bonus)
             if matched_skill_count == 1:
-                return 64.0
+                return min(100.0, 64.0 + approval_bonus)
             return 38.0
 
         if matched_skill_count == 0:
@@ -3223,6 +3233,7 @@ class WorkflowService:
         score = 48.0 + (42.0 * max(0.0, min(domain_coverage, 1.0)))
         score += min(10.0, direct_match_count * 5.0)
         score += min(8.0, max(0, matched_skill_count - 1) * 3.0)
+        score += approval_bonus
         return min(100.0, score)
 
     def _assignment_availability(self, open_issue_count: int, active_sprint_issue_count: int) -> tuple[str, float]:
