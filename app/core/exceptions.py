@@ -5,6 +5,8 @@ import re
 
 import httpx
 
+from app.core.metrics import record_provider_error
+
 
 @dataclass(slots=True)
 class ServiceError(Exception):
@@ -18,6 +20,27 @@ class ServiceError(Exception):
 
 
 def provider_request_error(
+    exc: Exception,
+    *,
+    provider_name: str,
+    base_url: str,
+    timeout_seconds: float,
+    model_name: str | None = None,
+) -> ServiceError:
+    error = _classify_provider_request_error(
+        exc,
+        provider_name=provider_name,
+        base_url=base_url,
+        timeout_seconds=timeout_seconds,
+        model_name=model_name,
+    )
+    # Central choke point for every provider call failure — including NVIDIA 429s
+    # (provider_rate_limited), the key signal under the 40 RPM cap.
+    record_provider_error(provider_name, error.error)
+    return error
+
+
+def _classify_provider_request_error(
     exc: Exception,
     *,
     provider_name: str,
@@ -128,6 +151,7 @@ def provider_response_error(
 ) -> ServiceError:
     provider_label = provider_name.capitalize()
     model_suffix = f" for model '{model_name}'" if model_name else ""
+    record_provider_error(provider_name, "provider_invalid_response")
     return ServiceError(
         status_code=502,
         error="provider_invalid_response",

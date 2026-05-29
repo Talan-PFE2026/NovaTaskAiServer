@@ -10,10 +10,13 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
 from sqlalchemy import text
 
+from prometheus_fastapi_instrumentator import Instrumentator
+
 from app.api.routes import router
 from app.core.config import get_settings
 from app.core.exceptions import ServiceError
 from app.core.logging_config import configure_console_logging
+from app.core.tracing import configure_tracing, instrument_fastapi
 from app.runtime import get_runtime
 
 logger = logging.getLogger(__name__)
@@ -40,12 +43,14 @@ async def lifespan(_: FastAPI):
 def create_app() -> FastAPI:
     settings = get_settings()
     configure_console_logging(settings.log_level)
+    configure_tracing("novatask-ai-service")
 
     app = FastAPI(
         title=settings.app_name,
         version="0.1.0",
         lifespan=lifespan,
     )
+    instrument_fastapi(app)
 
     def _request_id_from(request: Request) -> str:
         existing = getattr(request.state, "request_id", None)
@@ -110,6 +115,10 @@ def create_app() -> FastAPI:
 
     @app.middleware("http")
     async def log_requests(request: Request, call_next):
+        # Scrape/probe endpoints are hit on a timer; skip request logging for them
+        # so the shipped logs stay focused on real traffic.
+        if request.url.path in ("/metrics", "/health", "/ready"):
+            return await call_next(request)
         request_id = request.headers.get("X-Request-Id") or str(uuid4())
         request.state.request_id = request_id
         started_at = perf_counter()
@@ -170,6 +179,11 @@ def create_app() -> FastAPI:
                 content={"status": "not_ready", "detail": str(exc)},
             )
         return JSONResponse(status_code=200, content={"status": "ready"})
+
+    # Exposes Prometheus metrics at /metrics (request rate, latency histogram and
+    # status class per endpoint — i.e. per AI feature). No internal auth, like the
+    # health/readiness probes above.
+    Instrumentator().instrument(app).expose(app, endpoint="/metrics", include_in_schema=False)
 
     app.include_router(router)
     return app
