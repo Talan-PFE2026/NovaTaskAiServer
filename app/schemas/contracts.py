@@ -361,6 +361,8 @@ class AssignmentCandidateDto(NovaTaskBaseModel):
     display_name: str
     score: Decimal
     reasoning: str
+    fit_reasons: list[str] = Field(default_factory=list)
+    watch_outs: list[str] = Field(default_factory=list)
     matched_skills: list[str] = Field(default_factory=list)
     project_role: str | None = None
     open_issue_count: int | None = None
@@ -584,6 +586,8 @@ class AiMemberSkillDto(NovaTaskBaseModel):
     name: str
     approved: bool = False
     approved_by_name: str | None = None
+    verified: bool = False
+    verified_by_name: str | None = None
 
 
 class AiOnboardingContextDto(NovaTaskBaseModel):

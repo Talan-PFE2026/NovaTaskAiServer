@@ -165,9 +165,35 @@ def _extract_json(raw: str) -> str:
     return text
 
 
+def _repair_llm_json(text: str) -> str:
+    """Escape bare control characters that LLMs emit inside JSON string values."""
+    result: list[str] = []
+    in_string = False
+    escape_next = False
+    _escapes = {"\n": "\\n", "\r": "\\r", "\t": "\\t"}
+    for ch in text:
+        if escape_next:
+            result.append(ch)
+            escape_next = False
+        elif ch == "\\":
+            result.append(ch)
+            escape_next = True
+        elif ch == '"':
+            in_string = not in_string
+            result.append(ch)
+        elif in_string and ch in _escapes:
+            result.append(_escapes[ch])
+        else:
+            result.append(ch)
+    return "".join(result)
+
+
 def _validate_structured_json(schema: type[SchemaT], raw: str) -> SchemaT:
     extracted = _extract_json(raw)
-    parsed = json.loads(extracted)
+    try:
+        parsed = json.loads(extracted)
+    except json.JSONDecodeError:
+        parsed = json.loads(_repair_llm_json(extracted))
     sanitized = _sanitize_schema_artifacts(parsed)
     return schema.model_validate(sanitized)
 

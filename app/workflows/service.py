@@ -102,15 +102,23 @@ MAX_INTAKE_SUBMISSION_ANSWERS = 10
 MAX_INTAKE_RULES = 6
 INTAKE_FORM_PROVIDER_TIMEOUT_SECONDS = 55.0
 INTAKE_TRIAGE_PROVIDER_TIMEOUT_SECONDS = 45.0
-ASSIGNMENT_PROVIDER_TIMEOUT_SECONDS = 28.0
+ASSIGNMENT_PROVIDER_TIMEOUT_SECONDS = 55.0
 SPRINT_REPORT_PROVIDER_TIMEOUT_SECONDS = 50.0
 ONBOARDING_BRIEFING_PROVIDER_TIMEOUT_SECONDS = 65.0
 MAX_ASSIGNMENT_DESCRIPTION_CHARS = 700
 MAX_ASSIGNMENT_LABELS = 8
-MAX_ASSIGNMENT_CANDIDATES = 8
+MAX_ASSIGNMENT_CANDIDATES = 5
 ASSIGNMENT_SKILL_WEIGHT = 0.76
 ASSIGNMENT_AVAILABILITY_WEIGHT = 0.17
 ASSIGNMENT_ROLE_WEIGHT = 0.07
+# Skill alignment leads the score. A candidate who covers none of the detected
+# required skills can never read as a strong fit no matter how light their load
+# or senior their role; when the issue text does not reveal any required skill we
+# also keep the score moderate because the match could not be verified.
+ASSIGNMENT_NO_SKILL_MATCH_CAP = 45.0
+ASSIGNMENT_UNVERIFIED_SKILL_CAP = 65.0
+ASSIGNMENT_MAX_REASON_POINTS = 2
+ASSIGNMENT_MAX_REASON_CHARS = 160
 ASSIGNMENT_KEYWORD_STOPWORDS = {
     "about",
     "after",
@@ -183,6 +191,9 @@ ASSIGNMENT_DOMAIN_LEXICON = {
         "issue_terms": {
             "404",
             "500",
+            "502",
+            "503",
+            "5xx",
             "api",
             "backend",
             "controller",
@@ -193,6 +204,27 @@ ASSIGNMENT_DOMAIN_LEXICON = {
             "server",
             "service",
             "spring",
+            # Server-side reliability / integration signals. A bug phrased in
+            # this vocabulary (gateway timeouts, retries, idempotency, webhooks)
+            # is backend work, so a backend developer's skills should count as a
+            # real match even when the words "API" or "Spring" never appear.
+            "backoff",
+            "concurrency",
+            "gateway",
+            "gateways",
+            "idempotency",
+            "idempotent",
+            "latency",
+            "queue",
+            "queues",
+            "throttle",
+            "throttling",
+            "timeout",
+            "timeouts",
+            "transaction",
+            "transactional",
+            "webhook",
+            "webhooks",
         },
         "skill_terms": {
             "api",
@@ -358,6 +390,17 @@ class ChatWorkflowOutcome:
     result: ChatRespondDto
     resolved: Any
     prompt_version: str
+
+
+@dataclass(slots=True)
+class RankedAssignmentCandidate:
+    """A deterministically scored candidate plus the facts the prompt needs to
+    write honest watch-outs. The score and skills here are authoritative; the LLM
+    only supplies the prose explanation."""
+
+    candidate: AssignmentCandidateDto
+    missing_required_skills: list[str]
+    skill_match_state: str  # MATCH | NO_MATCH | UNVERIFIED
 
 
 class _ChatAnswerDto(BaseModel):
@@ -1116,15 +1159,18 @@ class WorkflowService:
                 model_tier="reasoning",
                 fallback_model_tiers=("fast",),
                 entity_type="ISSUE",
-                max_output_tokens=1_000,
+                max_output_tokens=2_000,
                 provider_timeout_seconds=ASSIGNMENT_PROVIDER_TIMEOUT_SECONDS,
             ),
             prompt_context={
                 "issue_context": self._compact_assignment_issue_context(issue, issue_profile),
-                "candidate_suggestions": [candidate.as_dict() for candidate in ranked],
+                "candidate_suggestions": [
+                    self._assignment_candidate_prompt_view(ranked_candidate)
+                    for ranked_candidate in ranked
+                ],
             },
             entity_id=request.payload.issue_id,
-            result_transform=lambda model: model.model_copy(update={"issue_id": request.payload.issue_id}),
+            result_transform=self._assignment_result_transform(ranked, request.payload.issue_id),
         )
 
     def execute_sprint_report(
@@ -2983,11 +3029,13 @@ class WorkflowService:
             return ""
         return normalized[:limit]
 
-    def _rank_assignment_candidates(self, issue_profile: dict[str, Any], members: list) -> list[AssignmentCandidateDto]:
+    def _rank_assignment_candidates(
+        self, issue_profile: dict[str, Any], members: list
+    ) -> list[RankedAssignmentCandidate]:
         issue_text = issue_profile["text"]
         required_domains = issue_profile["required_domains"]
         issue_keywords = issue_profile["keywords"]
-        ranked: list[AssignmentCandidateDto] = []
+        ranked: list[RankedAssignmentCandidate] = []
         for member in members:
             active = member.active_sprint_issue_count or 0
             open_issues = member.open_issue_count or 0
@@ -3017,12 +3065,32 @@ class WorkflowService:
             )
             availability, availability_score = self._assignment_availability(open_issues, active)
             role_score = self._assignment_role_score(member.project_role)
-            score = round(
+            weighted = (
                 (skill_score * ASSIGNMENT_SKILL_WEIGHT)
                 + (availability_score * ASSIGNMENT_AVAILABILITY_WEIGHT)
-                + (role_score * ASSIGNMENT_ROLE_WEIGHT),
-                1,
+                + (role_score * ASSIGNMENT_ROLE_WEIGHT)
             )
+            # Skill alignment is the gate: covering none of the detected required
+            # skills caps the score low; an issue with no detectable skill needs
+            # stays moderate because the fit could not be verified.
+            if not required_domains:
+                skill_match_state = "UNVERIFIED"
+                missing_required_skills: list[str] = []
+                weighted = min(weighted, ASSIGNMENT_UNVERIFIED_SKILL_CAP)
+            elif not matched_domains:
+                skill_match_state = "NO_MATCH"
+                missing_required_skills = [
+                    self._assignment_domain_label(domain) for domain in required_domains
+                ]
+                weighted = min(weighted, ASSIGNMENT_NO_SKILL_MATCH_CAP)
+            else:
+                skill_match_state = "MATCH"
+                missing_required_skills = [
+                    self._assignment_domain_label(domain)
+                    for domain in required_domains
+                    if domain not in matched_domains
+                ]
+            score = round(weighted, 1)
             reasoning = self._assignment_reasoning(
                 matched_skills=matched,
                 availability_label=availability,
@@ -3034,20 +3102,102 @@ class WorkflowService:
                 matched_domains=matched_domains,
             )
             ranked.append(
-                AssignmentCandidateDto(
-                    user_id=member.user_id,
-                    display_name=member.display_name,
-                    score=Decimal(str(score)),
-                    reasoning=reasoning,
-                    matched_skills=matched,
-                    project_role=member.project_role,
-                    open_issue_count=open_issues,
-                    active_sprint_issue_count=active,
-                    availability_label=availability,
+                RankedAssignmentCandidate(
+                    candidate=AssignmentCandidateDto(
+                        user_id=member.user_id,
+                        display_name=member.display_name,
+                        score=Decimal(str(score)),
+                        reasoning=reasoning,
+                        matched_skills=matched,
+                        project_role=member.project_role,
+                        open_issue_count=open_issues,
+                        active_sprint_issue_count=active,
+                        availability_label=availability,
+                    ),
+                    missing_required_skills=missing_required_skills,
+                    skill_match_state=skill_match_state,
                 ),
             )
-        ranked.sort(key=lambda item: item.score, reverse=True)
+        ranked.sort(key=lambda item: item.candidate.score, reverse=True)
         return ranked[:MAX_ASSIGNMENT_CANDIDATES]
+
+    def _assignment_candidate_prompt_view(self, ranked: RankedAssignmentCandidate) -> dict[str, Any]:
+        """The read-only facts the LLM sees per candidate. Score, skills, workload,
+        role and ordering are final; the model only writes fit_reasons / watch_outs."""
+        candidate = ranked.candidate
+        return {
+            "user_id": candidate.user_id,
+            "display_name": candidate.display_name,
+            "score": float(candidate.score),
+            "project_role": candidate.project_role,
+            "open_issue_count": candidate.open_issue_count,
+            "active_sprint_issue_count": candidate.active_sprint_issue_count,
+            "availability_label": candidate.availability_label,
+            "matched_skills": candidate.matched_skills,
+            "missing_required_skills": ranked.missing_required_skills,
+            "skill_match_state": ranked.skill_match_state,
+        }
+
+    def _assignment_result_transform(
+        self, ranked: list[RankedAssignmentCandidate], issue_id: str
+    ) -> Callable[[AssignmentSuggestionResultDto], AssignmentSuggestionResultDto]:
+        """Keep the deterministic facts (score, skills, workload, order, lead pick)
+        authoritative and graft on only the LLM's prose. The model can neither move a
+        number nor invent a skill match; if it omits the reasoning for a candidate we
+        fall back to the deterministic explanation we already computed."""
+
+        def transform(model: AssignmentSuggestionResultDto) -> AssignmentSuggestionResultDto:
+            llm_by_id = {candidate.user_id: candidate for candidate in model.suggestions}
+            merged: list[AssignmentCandidateDto] = []
+            for ranked_candidate in ranked:
+                det = ranked_candidate.candidate
+                llm = llm_by_id.get(det.user_id)
+                fit_reasons = self._assignment_clean_points(getattr(llm, "fit_reasons", None))
+                watch_outs = self._assignment_clean_points(getattr(llm, "watch_outs", None))
+                if not watch_outs and ranked_candidate.missing_required_skills:
+                    watch_outs = [
+                        "No listed skill for "
+                        + ", ".join(ranked_candidate.missing_required_skills[:2])
+                        + "."
+                    ]
+                elif not watch_outs and ranked_candidate.skill_match_state == "UNVERIFIED":
+                    watch_outs = [
+                        "The issue text does not state the required skills, so confirm the fit manually."
+                    ]
+                reasoning = (llm.reasoning.strip() if llm and llm.reasoning else "") or det.reasoning
+                merged.append(
+                    det.model_copy(
+                        update={
+                            "reasoning": reasoning,
+                            "fit_reasons": fit_reasons,
+                            "watch_outs": watch_outs,
+                        }
+                    )
+                )
+            return model.model_copy(
+                update={
+                    "issue_id": issue_id,
+                    "suggestions": merged,
+                    "recommended_user_id": merged[0].user_id if merged else None,
+                }
+            )
+
+        return transform
+
+    def _assignment_clean_points(self, points: Any) -> list[str]:
+        if not isinstance(points, list):
+            return []
+        cleaned: list[str] = []
+        for point in points:
+            if not isinstance(point, str):
+                continue
+            text = " ".join(point.split()).strip()
+            if not text:
+                continue
+            cleaned.append(text[:ASSIGNMENT_MAX_REASON_CHARS])
+            if len(cleaned) >= ASSIGNMENT_MAX_REASON_POINTS:
+                break
+        return cleaned
 
     def _normalize_assignment_text(self, value: str) -> str:
         return re.sub(r"[^a-z0-9]+", " ", value.lower()).strip()
